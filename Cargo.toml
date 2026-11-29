@@ -3,6 +3,6 @@ resolver  = "3"
 members = [
     "surge-core",
     "surge-sdk",
-    "surge-modules/*",
+    "surge-modules/surge-mod-*",
     "surge-player", 
 ]

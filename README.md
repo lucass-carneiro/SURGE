@@ -52,7 +52,7 @@ player, which rasterizes them ([`skrifa`](https://crates.io/crates/skrifa) outli
 | `surge-sdk` | The module-facing API and shared plain data: `SurgeApp`, `SpriteCanvas`, sprite types, text shaping and run types, config parsing, asset-path resolution and the dev-mode IPC wire format. |
 | `surge-core` | The engine library: window and Vulkan setup, the sprite renderer (`sprite_database`) and the text renderer (`font_database`). Modules never name it. |
 | `surge-player` | Exposes `run(app, config)` (the event loop and frame) and the dev-mode player binary that spawns and drives a module process. |
-| `surge-modules/*` | The games. Each one is a library plus two binaries: a dev binary and a release binary. |
+| `surge-modules/surge-mod-*` | The games. Only directories named `surge-mod-*` are workspace members. Each one is a library plus two binaries: a dev binary and a release binary. |
 | `stager/` | Python tool that produces a self-contained release folder for a module. |
 | `docs/` | Design plans (`docs/design/`) and code reviews (`docs/code_reviews/`). |
 
@@ -92,7 +92,7 @@ git lfs pull
 | Feature | Crate | Default | What it does |
 |---------|-------|---------|--------------|
 | `validation_layers` | `surge-core`, forwarded by `surge-player` and by every module | off | Enables the Vulkan validation layers and the debug messenger. It also gates several `VulkanError` variants and one unit test behind `cfg`. Forwarded under the same name everywhere, so `--features validation_layers` works from any of the three. For a *module* it only takes effect alongside `release-bin`, since that is what pulls `surge-player` in. |
-| `release-bin` | each `surge-modules/*` | off | Pulls in the optional `surge-player` dependency and enables the module's `<module>_release` binary, which lists it in `required-features`. Without it only the dev binary builds. |
+| `release-bin` | each `surge-modules/surge-mod-*` | off | Pulls in the optional `surge-player` dependency and enables the module's `<module>_release` binary, which lists it in `required-features`. Without it only the dev binary builds. |
 
 **Why `validation_layers` is deliberately not a default.** Cargo features are additive and unified
 per invocation, so a default feature would be pulled into every workspace-wide build — including the
@@ -244,7 +244,7 @@ coordinates, which means a position over a letterbox bar falls outside `0..width
 Two values are rejected at load time, before the window is created: a zero `width` or `height`, and
 a `fps_cap` of `0` while `cap_fps` is `true`.
 
-See `surge-modules/*/config.toml` for complete examples.
+See `surge-modules/surge-mod-*/config.toml` for complete examples.
 
 # Documentation
 

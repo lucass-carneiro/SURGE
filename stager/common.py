@@ -36,7 +36,7 @@ def cwd_is_surge_root():
 
         members = data["workspace"]["members"]
         has_all_members = ("surge-core" in members) and (
-            "surge-player" in members) and ("surge-modules/*" in members)
+            "surge-player" in members) and ("surge-modules/surge-mod-*" in members)
 
         if not has_all_members:
             LOG.error(
