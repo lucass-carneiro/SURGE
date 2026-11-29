@@ -5,3 +5,5 @@ staging-*
 /config.toml
 *.spv
 __pycache__
+# Independent repositories checked out in-tree.
+/surge-modules/surge-game-*/
