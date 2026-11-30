@@ -168,7 +168,7 @@ load-time calls, they happen once, and the caller has to know.
 Each step compiles and is testable on its own. No step needs a GPU or a window. Tests go in files
 separate from the module code.
 
-### Step 0: `[budgets]` in `EngineConfig` (`surge-sdk`)
+### Step 0: `[budgets]` in `EngineConfig` (`surge-sdk`) ✅
 
 Add `BudgetsConfig` with the four fields and a `Default` impl, and an `EngineConfig::budgets` field
 with `#[serde(default)]`. Extend `validate` to reject a zero in any of them. Nothing reads the new
@@ -179,6 +179,21 @@ not change.
 section with all four, and a zero in each key. The existing config tests live inline in
 `config.rs`; the new ones go in a separate test file, and the step says so in its Resolution if the
 existing ones are moved along with them.
+
+**Resolution:** Added `BudgetsConfig` (four `u32` fields, `Default` = 32 / 32 / 4096 / 16) and
+`EngineConfig::budgets` with `#[serde(default)]`. `validate` rejects a zero in any budget and names
+the key (`budgets.<key> must be greater than 0`). Decisions taken with the author before starting:
+the section is `[budgets]` (§6.6), there is no upper ceiling (§6.5), and — beyond the plan —
+`BudgetsConfig` is `#[serde(deny_unknown_fields)]`, because with every key optional a misspelled
+key would otherwise be ignored silently and the default used. The rest of `EngineConfig` stays
+lenient. The four existing inline config tests were moved, unchanged, to
+`surge-sdk/src/config_tests.rs` (included via `#[path]`, so `validate` stays private), next to the
+new tests: no section, an empty section, one key, all four keys, a zero in each key, an unknown key,
+and a negative value. `cargo test -p surge-sdk config`: 11 passed. `cargo clippy --workspace
+--all-targets`: no new warnings. `cargo test --workspace`: everything passes except the two
+`surge-player` reload tests in `remote_app.rs`, which fail before reaching any config code because
+they expect the test binary under `<target>/<profile>/deps`, while the local Cargo places it under
+`target/debug/build/<crate>/<hash>/out`. That failure is independent of this step.
 
 ### Step 1: The player builds `CreateInfo` from the config (`surge-player`)
 

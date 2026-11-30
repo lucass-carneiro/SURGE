@@ -54,6 +54,26 @@ pub struct StartupAppConfig {
     pub app_name: String,
 }
 
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct BudgetsConfig {
+    pub max_sprites: u32,
+    pub max_textures: u32,
+    pub max_glyphs: u32,
+    pub max_fonts: u32,
+}
+
+impl Default for BudgetsConfig {
+    fn default() -> Self {
+        Self {
+            max_sprites: 32,
+            max_textures: 32,
+            max_glyphs: 4096,
+            max_fonts: 16,
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct EngineConfig {
     pub window: WindowConfig,
@@ -61,6 +81,8 @@ pub struct EngineConfig {
     pub renderer: RendererConfig,
     pub clear_color: ClearColorConfig,
     pub startup_app: StartupAppConfig,
+    #[serde(default)]
+    pub budgets: BudgetsConfig,
 }
 
 impl EngineConfig {
@@ -75,6 +97,16 @@ impl EngineConfig {
 
         if self.renderer.cap_fps && self.renderer.fps_cap == 0 {
             return Err("renderer.fps_cap must be greater than 0 when cap_fps is true".to_string());
+        }
+
+        let budgets = [
+            ("max_sprites", self.budgets.max_sprites),
+            ("max_textures", self.budgets.max_textures),
+            ("max_glyphs", self.budgets.max_glyphs),
+            ("max_fonts", self.budgets.max_fonts),
+        ];
+        if let Some((key, _)) = budgets.iter().find(|(_, value)| *value == 0) {
+            return Err(format!("budgets.{key} must be greater than 0"));
         }
 
         Ok(())
@@ -133,53 +165,5 @@ pub fn parse_config(config_file_path: &str) -> Result<EngineConfig, ConfigError>
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn config(width: u32, height: u32, cap_fps: bool, fps_cap: u32) -> EngineConfig {
-        toml::from_str(&format!(
-            r#"
-            [window]
-            name = "t"
-            windowed = true
-            [resolution]
-            width = {width}
-            height = {height}
-            [renderer]
-            vsync = false
-            cap_fps = {cap_fps}
-            fps_cap = {fps_cap}
-            [clear_color]
-            r = 0.0
-            g = 0.0
-            b = 0.0
-            a = 1.0
-            [startup_app]
-            app_folder = "."
-            app_name = "x"
-            "#
-        ))
-        .unwrap()
-    }
-
-    #[test]
-    fn accepts_valid_config() {
-        assert!(config(500, 800, true, 60).validate().is_ok());
-    }
-
-    #[test]
-    fn rejects_zero_fps_cap_when_capping() {
-        assert!(config(500, 800, true, 0).validate().is_err());
-    }
-
-    #[test]
-    fn ignores_zero_fps_cap_when_not_capping() {
-        assert!(config(500, 800, false, 0).validate().is_ok());
-    }
-
-    #[test]
-    fn rejects_zero_resolution() {
-        assert!(config(0, 800, false, 60).validate().is_err());
-        assert!(config(500, 0, false, 60).validate().is_err());
-    }
-}
+#[path = "config_tests.rs"]
+mod tests;
