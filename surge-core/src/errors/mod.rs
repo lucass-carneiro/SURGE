@@ -153,6 +153,15 @@ pub enum VulkanError {
     #[error("Unable to upload texture: the texture database is full")]
     TextureDatabaseFull,
 
+    #[error(
+        "budgets.max_textures is {requested}, but this device supports at most {limit} ({limit_name})"
+    )]
+    TextureBudgetExceedsDevice {
+        requested: u32,
+        limit: u32,
+        limit_name: &'static str,
+    },
+
     #[error("Font file IO error: {0}")]
     FontFileIOError(std::io::Error),
 

@@ -15,6 +15,8 @@ use png;
 use std::{cell::RefCell, fs::File, io::BufReader, mem::size_of, rc::Rc, slice};
 use vk_mem;
 
+mod texture_limits;
+
 pub use surge_sdk::{
     BlendingMode, CreateInfo, InstanceInfo, SubTextureInfo, TextureFilteringLevel,
     TextureFilteringMode,
@@ -120,6 +122,8 @@ pub struct SpriteDatabase {
 impl SpriteDatabase {
     pub fn new(context: Rc<RefCell<VulkanContext>>, ci: CreateInfo) -> Result<Self, VulkanError> {
         log::info!("Creating sprite database");
+
+        texture_limits::check_texture_budget(ci.max_textures, &context.borrow().device_limits)?;
 
         //Frame globals UBO
         let frame_globals_ubo = {

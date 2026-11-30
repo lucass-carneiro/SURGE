@@ -246,7 +246,7 @@ against a freshly built `surge-mod-default`, so the version-4 handshake succeeds
 --workspace --all-targets`: no warnings in the changed files. `docs/design/text-rendering.md` still
 names the deleted constants. It was left alone because it records that plan as it was carried out.
 
-### Step 3: Check `max_textures` against the device (`surge-core`)
+### Step 3: Check `max_textures` against the device (`surge-core`) ✅
 
 Add the pure limit check of §3.4 and the new `VulkanError` variant, query the limits in
 `SpriteDatabase::new`, and fail construction when the request does not fit. Log the two device
@@ -255,6 +255,32 @@ limits at `info` level once, so a bug report shows them.
 **Verification:** unit tests of the pure check at, below and above a limit, and with the two limits
 in either order. Manual: `max_textures` set above the logged limit makes the player exit with the
 new message and no validation-layer error (run with `--features validation_layers`).
+
+**Resolution:** The pure check lives in `surge-core/src/vulkan/sprite_database/texture_limits.rs`,
+with its tests in `texture_limits_tests.rs` (pulled in with `#[path]`). `check_texture_budget` fails
+with the new `VulkanError::TextureBudgetExceedsDevice { requested, limit, limit_name }`, whose
+message names the config key, both numbers and the limit that binds. `SpriteDatabase::new` runs it
+first, before it allocates anything, so a rejected budget leaks nothing. There are three deviations,
+all agreed with the author. First, the check also covers `maxPerStageResources`, less the one color
+attachment, because it caps the fragment stage's textures as well: the spec guarantees only 128,
+and samplers don't count against it. Second, the limits are queried and logged at `info` once, in
+`VulkanContext::new`, and kept on the context as `device_limits`, rather than queried in
+`SpriteDatabase::new`. The sprite database is rebuilt on every swapchain recreate, so logging there
+would not have been "once". Third, `init_graphics` in `surge-player` now destroys the swapchain when
+a database fails to build. Before, the context was dropped there with a live swapchain, because
+`exiting` only tears down a stored context. That would have broken this step's "no validation-layer
+error" check. Tests cover a request below, at and above the limit, the two sampled-image limits in
+either order, the color-attachment allowance, and a zero `maxPerStageResources` without underflow.
+`cargo test -p surge-core texture_limits`: 6 passed. `cargo test --workspace --no-fail-fast`:
+everything passes except the same two `remote_app.rs` tests noted in Step 0. `cargo clippy
+--all-targets` on `surge-core` and `surge-player`: no warnings in the changed code. Manual check,
+done by the author with `surge-mod-default`: the device logs 200 for both
+`maxPerStageDescriptorSampledImages` and `maxPerStageResources`. With `max_textures = 250` the
+player exits with "budgets.max_textures is 250, but this device supports at most 199
+(maxPerStageResources minus the color attachment)", and with validation layers on it reports no
+validation error. On this device the third limit is the one that binds: with only the two limits
+of §3.4, `max_textures = 200` would have passed the check and still been over the fragment stage's
+resource limit.
 
 ### Step 4: One warning per frame for an exhausted budget (`surge-core`)
 

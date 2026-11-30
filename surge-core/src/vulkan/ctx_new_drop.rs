@@ -88,6 +88,16 @@ impl VulkanContext {
         let (physical_device, indices) =
             device::select_physical_device(&instance, &surface_loader, surface_khr)?;
 
+        let device_limits =
+            unsafe { instance.get_physical_device_properties(physical_device) }.limits;
+        log::info!(
+            "Device descriptor limits: maxPerStageDescriptorSampledImages = {}, \
+             maxDescriptorSetSampledImages = {}, maxPerStageResources = {}",
+            device_limits.max_per_stage_descriptor_sampled_images,
+            device_limits.max_descriptor_set_sampled_images,
+            device_limits.max_per_stage_resources,
+        );
+
         let (device, graphics_queue, _compute_queue, _transfer_queue) =
             device::create_logical_device(&instance, physical_device, &indices)?;
 
@@ -147,6 +157,7 @@ impl VulkanContext {
             #[cfg(feature = "validation_layers")]
             debug_messenger,
             physical_device,
+            device_limits,
             device,
             graphics_queue,
             surface: surface_loader,

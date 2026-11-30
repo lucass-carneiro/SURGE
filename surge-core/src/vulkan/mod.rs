@@ -54,6 +54,7 @@ pub struct VulkanContext {
     #[cfg(feature = "validation_layers")]
     debug_messenger: vk::DebugUtilsMessengerEXT,
     physical_device: vk::PhysicalDevice,
+    device_limits: vk::PhysicalDeviceLimits,
 
     memory_allocator: ManuallyDrop<vk_mem::Allocator>,
 

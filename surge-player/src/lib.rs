@@ -95,10 +95,26 @@ impl SurgeContext {
         )?));
 
         let create_info = create_info(&self.engine_config);
-        self.sprite_database = Some(spd::SpriteDatabase::new(context.clone(), create_info)?);
-        self.font_database = Some(FontDatabase::new(context.clone(), create_info)?);
-        self.vulkan_context = Some(context);
-        Ok(())
+        let databases = spd::SpriteDatabase::new(context.clone(), create_info)
+            .and_then(|sprites| Ok((sprites, FontDatabase::new(context.clone(), create_info)?)));
+
+        match databases {
+            Ok((sprites, fonts)) => {
+                self.sprite_database = Some(sprites);
+                self.font_database = Some(fonts);
+                self.vulkan_context = Some(context);
+                Ok(())
+            }
+            Err(e) => {
+                // `exiting` only tears down a stored context, and this one is dropped here, while
+                // the window is still alive: destroy its swapchain now so the device is not
+                // destroyed with the swapchain still live.
+                if let Err(destroy_err) = context.borrow_mut().destroy_swapchain() {
+                    log::error!("{destroy_err}");
+                }
+                Err(e.into())
+            }
+        }
     }
 
     /// One tick of the game loop; see `about_to_wait`.
