@@ -4,7 +4,8 @@ use super::{
     ctx_graphics_pipeline::GraphicsPipelineBuilder,
     image::srgb_to_linear,
     render_common::{
-        letterbox, make_model_matrix, make_ortho_projection, make_view, subtexture_uv_transform,
+        budget_overflow_message, letterbox, make_model_matrix, make_ortho_projection, make_view,
+        subtexture_uv_transform,
     },
     texture::Texture,
 };
@@ -74,6 +75,9 @@ pub struct SpriteDatabase {
 
     /// The number of elements currently in the database
     occupancy: u32,
+
+    /// Sprites turned away this frame because the database was full; reported by `draw()`.
+    dropped: u32,
 
     /// UBO storing frame global data (see FrameGlobals)
     _frame_globals_ubo: Buffer,
@@ -440,6 +444,7 @@ impl SpriteDatabase {
             context,
             ci,
             occupancy: 0,
+            dropped: 0,
             _frame_globals_ubo: frame_globals_ubo,
             instance_records_ssbos,
             instance_records_ssbo_addresses,
@@ -458,12 +463,6 @@ impl SpriteDatabase {
 
     /// Adds a sprite instance to the databse
     pub fn add_instance(&mut self, aii: &InstanceInfo) {
-        // Check if the database can fit a new instance
-        if self.occupancy == self.ci.max_sprites {
-            log::warn!("Unable to add new sprite instance to full database. Ignoring request");
-            return;
-        }
-
         // Reject out-of-bounds texture_id before it reaches the GPU: an OOB index would
         // either read an unwritten (PARTIALLY_BOUND) descriptor or, past max_textures,
         // fault the device outright.
@@ -473,6 +472,11 @@ impl SpriteDatabase {
                 aii.texture_id,
                 self.uploaded_textures.len()
             );
+            return;
+        }
+
+        if self.occupancy >= self.ci.max_sprites {
+            self.dropped = self.dropped.saturating_add(1);
             return;
         }
 
@@ -758,7 +762,14 @@ impl SpriteDatabase {
 
         self.context.borrow().cmd_draw(6, self.occupancy, 0, 0);
 
+        if let Some(msg) =
+            budget_overflow_message(self.dropped, "sprites", "max_sprites", self.ci.max_sprites)
+        {
+            log::warn!("{msg}");
+        }
+
         self.occupancy = 0;
+        self.dropped = 0;
 
         Ok(())
     }

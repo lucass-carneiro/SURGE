@@ -2,7 +2,9 @@ use super::{
     DEPTH_FORMAT, FRAMES_IN_FLIGHT, VulkanContext,
     buffer::Buffer,
     ctx_graphics_pipeline::GraphicsPipelineBuilder,
-    render_common::{letterbox, make_model_matrix, make_ortho_projection, make_view},
+    render_common::{
+        budget_overflow_message, letterbox, make_model_matrix, make_ortho_projection, make_view,
+    },
 };
 use crate::errors::VulkanError;
 use ash::vk::{self, DescriptorType};
@@ -75,6 +77,9 @@ pub struct FontDatabase {
 
     /// Number of glyph instances queued for the current frame.
     occupancy: u32,
+
+    /// Glyphs turned away this frame because the instance buffer was full; reported by `draw()`.
+    dropped: u32,
 
     _frame_globals_ubo: Buffer,
 
@@ -477,6 +482,7 @@ impl FontDatabase {
             context,
             ci,
             occupancy: 0,
+            dropped: 0,
             _frame_globals_ubo: frame_globals_ubo,
             instance_records_ssbos,
             instance_records_ssbo_addresses,
@@ -533,12 +539,11 @@ impl FontDatabase {
 
         let px = px_bucket(run.px_size);
 
-        for glyph in &run.glyphs {
+        for (i, glyph) in run.glyphs.iter().enumerate() {
+            // Counts every unprocessed glyph, including ones that would have drawn nothing.
             if self.occupancy >= self.ci.max_glyphs {
-                log::warn!(
-                    "font instance buffer full ({} glyphs this frame); dropping the rest of the run",
-                    self.ci.max_glyphs
-                );
+                let remaining = u32::try_from(run.glyphs.len() - i).unwrap_or(u32::MAX);
+                self.dropped = self.dropped.saturating_add(remaining);
                 return;
             }
 
@@ -781,7 +786,14 @@ impl FontDatabase {
 
         self.context.borrow().cmd_draw(6, self.occupancy, 0, 0);
 
+        if let Some(msg) =
+            budget_overflow_message(self.dropped, "glyphs", "max_glyphs", self.ci.max_glyphs)
+        {
+            log::warn!("{msg}");
+        }
+
         self.occupancy = 0;
+        self.dropped = 0;
 
         Ok(())
     }

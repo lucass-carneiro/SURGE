@@ -282,7 +282,7 @@ validation error. On this device the third limit is the one that binds: with onl
 of §3.4, `max_textures = 200` would have passed the check and still been over the fragment stage's
 resource limit.
 
-### Step 4: One warning per frame for an exhausted budget (`surge-core`)
+### Step 4: One warning per frame for an exhausted budget (`surge-core`) ✅
 
 Replace the per-item warnings in `SpriteDatabase::add_instance` and `FontDatabase::add_text_run`
 with a per-frame dropped count that `draw()` reports and resets (§3.6). The out-of-range
@@ -290,6 +290,24 @@ with a per-frame dropped count that `draw()` reports and resets (§3.6). The out
 
 **Verification:** unit tests of the message function for zero (no message), one and many dropped
 items. Manual: a module that overruns `max_sprites` produces one line per frame.
+
+**Resolution:** The pure function `budget_overflow_message(dropped, items, key, budget)` lives in
+`render_common.rs`, which both databases already share, and returns `None` for zero dropped. Each
+database has a `dropped` counter. `add_instance` and `add_text_run` increment it instead of
+logging, and `draw()` logs the message once at `warn` and resets the counter along with
+`occupancy`. Both counters saturate. Two decisions were taken with the author. First, the glyph
+count includes every glyph that was never processed: the rest of the run that overflowed plus every
+glyph of later runs. That over-counts glyphs that draw nothing, such as spaces, but it never has to
+rasterize just to count. Second, `add_instance` now checks `texture_id` before the budget, so a
+sprite with a bad id is still warned about once the budget is full and is not counted as a budget
+drop. The out-of-range `texture_id` / `font_id` warnings and the subtexture warning are unchanged.
+The message's tests are in `render_common_tests.rs`: zero, one and many dropped. Only the message
+is tested. The counting inside the databases needs a GPU and is not. `cargo test -p surge-core`:
+all pass, including the 2 new tests. `cargo test --workspace --no-fail-fast`: everything passes
+except the same two `remote_app.rs` tests noted in Step 0. `cargo clippy --all-targets` on
+`surge-core` and `surge-player`: no warnings in the changed code. Manual check, done by the author
+with `surge-mod-default` and `max_sprites = 1` in the root `config.toml`: one line per frame,
+"dropped 5 sprites this frame: budgets.max_sprites (1) is full".
 
 ### Step 5: Raise the defaults; document (`surge-sdk`, docs)
 

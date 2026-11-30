@@ -116,3 +116,23 @@ fn smaller_world_z_draws_in_front() {
     assert!(foreground_depth > background_depth);
     assert!(background_depth > backmost_depth);
 }
+
+#[test]
+fn budget_overflow_message_is_none_when_nothing_was_dropped() {
+    assert_eq!(
+        budget_overflow_message(0, "sprites", "max_sprites", 32),
+        None
+    );
+}
+
+#[test]
+fn budget_overflow_message_names_the_count_and_the_key() {
+    assert_eq!(
+        budget_overflow_message(1, "sprites", "max_sprites", 32).as_deref(),
+        Some("dropped 1 sprites this frame: budgets.max_sprites (32) is full")
+    );
+    assert_eq!(
+        budget_overflow_message(4_000_000, "glyphs", "max_glyphs", 4096).as_deref(),
+        Some("dropped 4000000 glyphs this frame: budgets.max_glyphs (4096) is full")
+    );
+}

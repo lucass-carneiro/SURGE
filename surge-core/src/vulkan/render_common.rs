@@ -95,6 +95,18 @@ pub(crate) fn letterbox(
     (x, y, width, height)
 }
 
+/// The one warning a database logs per frame when its budget turned items away, or `None` when
+/// nothing was dropped. `items` names what was dropped and `key` is the budget's config key.
+pub(crate) fn budget_overflow_message(
+    dropped: u32,
+    items: &str,
+    key: &str,
+    budget: u32,
+) -> Option<String> {
+    (dropped > 0)
+        .then(|| format!("dropped {dropped} {items} this frame: budgets.{key} ({budget}) is full"))
+}
+
 #[cfg(test)]
 #[path = "render_common_tests.rs"]
 mod tests;
