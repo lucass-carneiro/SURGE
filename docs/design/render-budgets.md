@@ -217,7 +217,7 @@ which fail in `RemoteApp::new` before any `CreateInfo` code runs. Manual check, 
 with `surge-mod-default` and `max_sprites = 1` in the root `config.toml`: one sprite is drawn, and
 the dropped sprites produce the per-item warnings that Step 4 will replace.
 
-### Step 2: Glyph and font budgets through `CreateInfo` (`surge-sdk`, `surge-core`, `surge-player`)
+### Step 2: Glyph and font budgets through `CreateInfo` (`surge-sdk`, `surge-core`, `surge-player`) ✅
 
 Add `max_glyphs` and `max_fonts` to `CreateInfo` and bump `WIRE_VERSION`. `FontDatabase` reads both
 from its `CreateInfo`; delete `MAX_GLYPH_INSTANCES` and `MAX_FONTS`. `ATLAS_SIZE` and
@@ -228,6 +228,23 @@ test fixtures in `proxy.rs`, `wire.rs`, `dev.rs` (two), `surge-sdk/tests/shaping
 **Verification:** the existing `CanvasOps` and request round-trip tests in `wire.rs` cover the two
 new fields once their fixture sets them to distinct values. The headless reload test in
 `surge-player` still passes, which proves a module built at the new wire version handshakes.
+
+**Resolution:** `CreateInfo` gained `max_glyphs` and `max_fonts`, placed after `max_textures`.
+`WIRE_VERSION` went from 3 to 4. `FontDatabase` sizes its instance SSBOs from `ci.max_glyphs`, caps
+`add_text_run` with it, and caps `load_font` with `ci.max_fonts`. The two constants are deleted.
+Both caps now compare with `>=` rather than `==`. With a value read from the config that is purely
+defensive, because the counters can't pass the cap. The player's `create_info` copies both new
+budgets, and its unit test now sets all four to non-default values (1234 / 7 / 567 / 3). The `wire.rs`
+fixture now sets four distinct values (32 / 31 / 4095 / 15). The other fixtures (`proxy.rs`,
+`dev.rs`, `remote_app.rs`, `shaping.rs`, `score_display_tests.rs`) got today's defaults, 4096 and
+16. `dev.rs` has only one literal to change, because its second `CreateInfo` uses `..create_info()`.
+`cargo test --workspace` passes except for the same two `remote_app.rs` tests noted in Step 0: they
+can't find the module binary under this Cargo's build-dir layout. To still run this step's check, the
+`surge-player` test binary was copied, untracked, into `target/debug/deps/` and run from there:
+`reload_recovers_from_a_crashed_module` and `text_run_survives_proxy_wire_apply_ops` both pass
+against a freshly built `surge-mod-default`, so the version-4 handshake succeeds. `cargo clippy
+--workspace --all-targets`: no warnings in the changed files. `docs/design/text-rendering.md` still
+names the deleted constants. It was left alone because it records that plan as it was carried out.
 
 ### Step 3: Check `max_textures` against the device (`surge-core`)
 

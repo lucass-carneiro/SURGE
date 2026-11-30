@@ -26,6 +26,8 @@ fn create_info() -> CreateInfo {
         texture_filtering_level: TextureFilteringLevel::X16,
         max_sprites: 32,
         max_textures: 32,
+        max_glyphs: 4096,
+        max_fonts: 16,
         window_width: 800.0,
         window_height: 600.0,
     }

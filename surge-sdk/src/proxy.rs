@@ -92,6 +92,8 @@ mod tests {
             texture_filtering_level: TextureFilteringLevel::X16,
             max_sprites,
             max_textures: max_sprites,
+            max_glyphs: 4096,
+            max_fonts: 16,
             window_width: 500.0,
             window_height: 800.0,
         }

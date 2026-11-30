@@ -109,6 +109,8 @@ impl SpriteCanvas for RecordingCanvas {
             texture_filtering_level: TextureFilteringLevel::X0,
             max_sprites: 64,
             max_textures: 16,
+            max_glyphs: 4096,
+            max_fonts: 16,
             window_width: 500.0,
             window_height: 800.0,
         }

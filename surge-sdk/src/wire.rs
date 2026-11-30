@@ -11,7 +11,7 @@ use crate::{
 
 /// Version of the player <-> module wire protocol. The module sends it in `Response::Handshake`
 /// and the player compares against this same constant, so bumping it in one place is enough.
-pub const WIRE_VERSION: u16 = 3;
+pub const WIRE_VERSION: u16 = 4;
 
 /// Largest frame `read_message` will accept. A corrupt or hostile length prefix must not turn
 /// into a multi-gigabyte allocation.
@@ -132,7 +132,9 @@ mod tests {
             texture_filtering_mode: TextureFilteringMode::Nearest,
             texture_filtering_level: TextureFilteringLevel::X16,
             max_sprites: 32,
-            max_textures: 32,
+            max_textures: 31,
+            max_glyphs: 4095,
+            max_fonts: 15,
             window_width: 500.0,
             window_height: 800.0,
         }

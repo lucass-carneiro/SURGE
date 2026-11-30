@@ -27,13 +27,6 @@ const ATLAS_SIZE: u32 = 1024;
 /// glyph never bleeds into a neighbour.
 const ATLAS_GUTTER: u32 = 1;
 
-/// Maximum glyph quads drawn in a single frame (sizes each per-frame instance SSBO).
-const MAX_GLYPH_INSTANCES: u32 = 4096;
-
-/// Maximum distinct fonts the database will hold. A sanity cap, not a GPU limit (there is one
-/// shared atlas, not a per-font descriptor array).
-const MAX_FONTS: usize = 16;
-
 /// Data shared across all glyph instances in a frame. Provided via UBO. Identical layout to the
 /// sprite database's `FrameGlobals` (std140: two mat4).
 #[repr(C)]
@@ -138,7 +131,7 @@ impl FontDatabase {
         let instance_records_ssbos: [Buffer; FRAMES_IN_FLIGHT] = (0..FRAMES_IN_FLIGHT)
             .map(|_| {
                 let bci = vk::BufferCreateInfo::default()
-                    .size(INSTANCE_RECORD_STRUCT_SIZE * (MAX_GLYPH_INSTANCES as u64))
+                    .size(INSTANCE_RECORD_STRUCT_SIZE * (ci.max_glyphs as u64))
                     .usage(
                         vk::BufferUsageFlags::STORAGE_BUFFER
                             | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS,
@@ -508,7 +501,7 @@ impl FontDatabase {
     /// here), returning its `FontId` (upload order; matches the module side). Outline drawing and
     /// rasterization from these bytes arrive in Step 5.
     pub fn load_font(&mut self, path: &str) -> Result<usize, VulkanError> {
-        if self.fonts.len() == MAX_FONTS {
+        if self.fonts.len() >= self.ci.max_fonts as usize {
             return Err(VulkanError::FontDatabaseFull);
         }
 
@@ -541,9 +534,10 @@ impl FontDatabase {
         let px = px_bucket(run.px_size);
 
         for glyph in &run.glyphs {
-            if self.occupancy == MAX_GLYPH_INSTANCES {
+            if self.occupancy >= self.ci.max_glyphs {
                 log::warn!(
-                    "font instance buffer full ({MAX_GLYPH_INSTANCES} glyphs this frame); dropping the rest of the run"
+                    "font instance buffer full ({} glyphs this frame); dropping the rest of the run",
+                    self.ci.max_glyphs
                 );
                 return;
             }
@@ -602,7 +596,7 @@ impl FontDatabase {
         let instance_records_slice: &mut [InstanceRecord] = unsafe {
             slice::from_raw_parts_mut(
                 self.instance_records_ssbos[current_frame].mapped_ptr::<InstanceRecord>(),
-                MAX_GLYPH_INSTANCES as usize,
+                self.ci.max_glyphs as usize,
             )
         };
 

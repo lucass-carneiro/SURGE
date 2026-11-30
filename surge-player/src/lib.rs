@@ -32,6 +32,8 @@ fn create_info(config: &EngineConfig) -> spd::CreateInfo {
         texture_filtering_level: spd::TextureFilteringLevel::X4,
         max_sprites: config.budgets.max_sprites,
         max_textures: config.budgets.max_textures,
+        max_glyphs: config.budgets.max_glyphs,
+        max_fonts: config.budgets.max_fonts,
         window_width: config.resolution.width as f32,
         window_height: config.resolution.height as f32,
     }

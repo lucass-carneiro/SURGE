@@ -38,11 +38,14 @@ fn create_info_copies_budgets_and_resolution() {
     let info = create_info(&config(BudgetsConfig {
         max_sprites: 1234,
         max_textures: 7,
-        ..BudgetsConfig::default()
+        max_glyphs: 567,
+        max_fonts: 3,
     }));
 
     assert_eq!(info.max_sprites, 1234);
     assert_eq!(info.max_textures, 7);
+    assert_eq!(info.max_glyphs, 567);
+    assert_eq!(info.max_fonts, 3);
     assert_eq!(info.window_width, 640.0);
     assert_eq!(info.window_height, 360.0);
 }

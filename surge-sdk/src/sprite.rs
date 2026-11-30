@@ -35,6 +35,8 @@ pub struct CreateInfo {
     pub texture_filtering_level: TextureFilteringLevel,
     pub max_sprites: u32,
     pub max_textures: u32,
+    pub max_glyphs: u32,
+    pub max_fonts: u32,
     pub window_width: f32,
     pub window_height: f32,
 }
