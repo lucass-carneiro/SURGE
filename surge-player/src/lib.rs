@@ -24,6 +24,23 @@ mod canvas;
 
 type PlayerError = Box<dyn Error>;
 
+/// The `CreateInfo` both databases are built from, at startup and on every swapchain recreate.
+fn create_info(config: &EngineConfig) -> spd::CreateInfo {
+    spd::CreateInfo {
+        blending_mode: spd::BlendingMode::Alpha,
+        texture_filtering_mode: spd::TextureFilteringMode::Linear,
+        texture_filtering_level: spd::TextureFilteringLevel::X4,
+        max_sprites: config.budgets.max_sprites,
+        max_textures: config.budgets.max_textures,
+        window_width: config.resolution.width as f32,
+        window_height: config.resolution.height as f32,
+    }
+}
+
+#[cfg(test)]
+#[path = "lib_tests.rs"]
+mod tests;
+
 struct SurgeContext {
     window: Option<Arc<Window>>,
     vulkan_context: Option<Rc<RefCell<VulkanContext>>>,
@@ -75,15 +92,7 @@ impl SurgeContext {
             &self.engine_config,
         )?));
 
-        let create_info = spd::CreateInfo {
-            blending_mode: spd::BlendingMode::Alpha,
-            texture_filtering_mode: spd::TextureFilteringMode::Linear,
-            texture_filtering_level: spd::TextureFilteringLevel::X4,
-            max_sprites: 32,
-            max_textures: 32,
-            window_width: self.engine_config.resolution.width as f32,
-            window_height: self.engine_config.resolution.height as f32,
-        };
+        let create_info = create_info(&self.engine_config);
         self.sprite_database = Some(spd::SpriteDatabase::new(context.clone(), create_info)?);
         self.font_database = Some(FontDatabase::new(context.clone(), create_info)?);
         self.vulkan_context = Some(context);
@@ -138,15 +147,7 @@ impl SurgeContext {
                 .recreate_swapchain(&self.engine_config)?;
 
             let context = self.vulkan_context.as_ref().unwrap().clone();
-            let create_info = spd::CreateInfo {
-                blending_mode: spd::BlendingMode::Alpha,
-                texture_filtering_mode: spd::TextureFilteringMode::Linear,
-                texture_filtering_level: spd::TextureFilteringLevel::X4,
-                max_sprites: 32,
-                max_textures: 32,
-                window_width: self.engine_config.resolution.width as f32,
-                window_height: self.engine_config.resolution.height as f32,
-            };
+            let create_info = create_info(&self.engine_config);
             self.sprite_database = Some(spd::SpriteDatabase::new(context.clone(), create_info)?);
             self.font_database = Some(FontDatabase::new(context, create_info)?);
 

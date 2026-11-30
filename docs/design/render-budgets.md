@@ -195,7 +195,7 @@ and a negative value. `cargo test -p surge-sdk config`: 11 passed. `cargo clippy
 they expect the test binary under `<target>/<profile>/deps`, while the local Cargo places it under
 `target/debug/build/<crate>/<hash>/out`. That failure is independent of this step.
 
-### Step 1: The player builds `CreateInfo` from the config (`surge-player`)
+### Step 1: The player builds `CreateInfo` from the config (`surge-player`) ✅
 
 Add one pure function that builds `CreateInfo` from `&EngineConfig` and call it from
 `init_graphics` and from the swapchain-recreate branch of `frame`, replacing both literals.
@@ -204,6 +204,18 @@ Add one pure function that builds `CreateInfo` from `&EngineConfig` and call it 
 **Verification:** a unit test that the function copies the two budgets and the design resolution
 from a config. `cargo test --workspace` green. Manual: with `max_sprites = 1` in the root
 `config.toml`, a module that draws more than one sprite shows exactly one.
+
+**Resolution:** Added the private function `create_info(&EngineConfig) -> CreateInfo` in
+`surge-player/src/lib.rs`, which copies `budgets.max_sprites`, `budgets.max_textures` and the design
+resolution. It keeps the blending and filtering modes as they were. `init_graphics` and the
+swapchain-recreate branch of `frame` both call it, and both literals are gone. The unit test is in
+`surge-player/src/lib_tests.rs` (pulled in with `#[path]`). It builds a config with non-default
+budgets (1234 / 7) so that a hard-coded 32 would fail it. `cargo test -p surge-player create_info`:
+1 passed. `cargo clippy --workspace --all-targets`: no warnings in `surge-player`. `cargo test
+--workspace`: everything passes except the same two `remote_app.rs` reload tests noted in Step 0,
+which fail in `RemoteApp::new` before any `CreateInfo` code runs. Manual check, done by the author
+with `surge-mod-default` and `max_sprites = 1` in the root `config.toml`: one sprite is drawn, and
+the dropped sprites produce the per-item warnings that Step 4 will replace.
 
 ### Step 2: Glyph and font budgets through `CreateInfo` (`surge-sdk`, `surge-core`, `surge-player`)
 
