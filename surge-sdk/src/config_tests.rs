@@ -79,7 +79,7 @@ fn missing_budgets_section_uses_defaults() {
     assert_eq!(
         config.budgets,
         BudgetsConfig {
-            max_sprites: 32,
+            max_sprites: 4096,
             max_textures: 32,
             max_glyphs: 4096,
             max_fonts: 16,

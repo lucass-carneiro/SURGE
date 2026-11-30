@@ -1,0 +1,25 @@
+[package]
+name = "surge-mod-stress"
+version = "1.4.0"
+edition = "2024"
+
+[dependencies]
+log = "0.4.28"
+surge-player = { path = "../../surge-player", optional = true }
+surge-sdk = { path = "../../surge-sdk" }
+
+[features]
+release-bin = ["dep:surge-player"]
+validation_layers = ["surge-player?/validation_layers"]
+
+[lib]
+crate-type = ["rlib"]
+
+[[bin]]
+name = "surge_mod_stress"
+path = "src/bin/dev.rs"
+
+[[bin]]
+name = "surge_mod_stress_release"
+path = "src/bin/release.rs"
+required-features = ["release-bin"]

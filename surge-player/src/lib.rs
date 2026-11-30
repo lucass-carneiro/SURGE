@@ -200,13 +200,15 @@ impl SurgeContext {
         self.recreate_swapchain |= swpc_img_data.suboptimal;
 
         // Call startup app update
-        let dt = self.last_update_call_timer.elapsed().as_secs_f32();
+        // Measured start to start, so the time spent inside `update` itself counts as frame time.
+        let update_start = Instant::now();
+        let dt = (update_start - self.last_update_call_timer).as_secs_f32();
+        self.last_update_call_timer = update_start;
         let mut composite = Canvas {
             sprites: self.sprite_database.as_mut().unwrap(),
             fonts: self.font_database.as_mut().unwrap(),
         };
         self.startup_app.update(dt, &mut composite);
-        self.last_update_call_timer = Instant::now();
 
         // A fault is only discovered inside `update()`, i.e. after the acquire above. Presenting
         // this frame would replace the last good image with an empty one, so drop it instead: the

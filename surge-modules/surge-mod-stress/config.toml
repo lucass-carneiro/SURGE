@@ -1,0 +1,25 @@
+[window]
+name = "SURGE: Sprite Stress"
+windowed = true
+
+[resolution]
+width = 800
+height = 600
+
+[renderer]
+vsync = false
+cap_fps = false
+fps_cap = 60
+
+[clear_color]
+r = 0.2
+g = 0.3
+b = 0.3
+a = 1.0
+
+[budgets]
+max_sprites = 50000
+
+[startup_app]
+app_folder = "."
+app_name = "surge_mod_stress"

@@ -38,7 +38,7 @@ cargo check --workspace          # fastest correctness loop
 cargo build                      # debug: target/debug/surge-player + one dev binary per module (surge_mod_*)
 cargo build --release --features release-bin   # required before staging: <module>_release binaries
 cargo run -p surge-player --features validation_layers   # normal dev run; MUST be from the repo root (see CWD contract)
-cargo test --workspace           # tests live in surge-core, surge-sdk, surge-player and surge-mod-2048; `cargo test -p <crate> <filter>` narrows.
+cargo test --workspace           # tests live in surge-core, surge-sdk, surge-player, surge-mod-2048 and surge-mod-stress; `cargo test -p <crate> <filter>` narrows.
                                  # add --features validation_layers to also run the one debug-messenger test gated behind it
                                  # surge-player's reload test builds surge-mod-default itself (nested `cargo build`)
                                  # No test needs a GPU or a window: Vulkan-facing logic is kept in pure helpers so it can be tested.
@@ -60,6 +60,20 @@ python3 stager/stager.py stage surge-mod-2048 [-o]   # -> staging-surge-mod-2048
 ```
 
 It requires `cargo build --release --features release-bin` to have run and must itself be invoked from the repo root. It copies the module's single `<module>_release` binary, the module's own `config.toml`, and `assets/` (minus the `assets/svg/` source artwork) — nothing else (shaders are embedded in the binary). The staged binary still reads `config.toml` from CWD, so run it with the staging folder as the working directory.
+
+## Render budgets
+
+The renderer's fixed capacities come from an optional `[budgets]` section of `config.toml`. Every key is optional and falls back to its default. An unknown key and a zero are both rejected at parse time:
+
+```toml
+[budgets]
+max_sprites  = 4096   # sprite instances per frame
+max_textures = 32     # textures uploaded in total; checked against the device's descriptor limits at startup
+max_glyphs   = 4096   # glyph quads per frame
+max_fonts    = 16     # fonts loaded in total
+```
+
+Each budget is a fixed allocation, made when the databases are built. Sprites or glyphs past a full budget are dropped, with one warning per frame that names the key. In dev mode the player reads the **root** working copy, not the module's checked-in `config.toml`, so a budget a module needs must be set in both. A module sees all four values through `get_create_info()`. A checked-in module config sets `[budgets]` only when the module needs more than the defaults. `surge-mod-stress` does: it draws exactly `max_sprites` sprites every frame and logs the frame time every two seconds, so it can be used to measure a budget.
 
 # Feature flags
 

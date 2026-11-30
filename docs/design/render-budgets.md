@@ -309,7 +309,7 @@ except the same two `remote_app.rs` tests noted in Step 0. `cargo clippy --all-t
 with `surge-mod-default` and `max_sprites = 1` in the root `config.toml`: one line per frame,
 "dropped 5 sprites this frame: budgets.max_sprites (1) is full".
 
-### Step 5: Raise the defaults; document (`surge-sdk`, docs)
+### Step 5: Raise the defaults; document (`surge-sdk`, docs) ✅
 
 Change the `Default` impl of `BudgetsConfig` to the values agreed in §6.1. Document `[budgets]` in
 `AGENTS.md` next to the CWD contract, including that the root working copy is the one the dev
@@ -319,6 +319,43 @@ more than the default.
 **Verification:** `cargo test --workspace` green. Manual, on the machine at hand: run each
 checked-in module from the repository root with validation layers on and confirm no new warning.
 Then the measurement described in §6.4, with its numbers recorded in this step's Resolution.
+
+**Resolution:** The author settled §6.1 as proposed: `BudgetsConfig::default()` is now
+4096 / 32 / 4096 / 16, so only the sprite default changes. The author settled §6.4 against the
+proposal and chose a committed stress module, `surge-mod-stress`. Every frame it draws exactly
+`get_create_info().max_sprites` sprites in a grid that fills the screen, and every two seconds it
+logs fps, mean and worst frame time. The first window is discarded because it includes startup.
+Its checked-in `config.toml` sets `max_sprites = 50000` and turns vsync and the FPS cap off. It is
+the only checked-in config with a `[budgets]` section. The frame-time and grid helpers are tested
+in `frame_stats_tests.rs` and `grid_tests.rs` (7 tests). `AGENTS.md` gained a "Render budgets"
+section under the CWD contract, and its list of crates with tests now names `surge-mod-stress`.
+
+There is one deviation, agreed with the author. The first measurement exposed a player bug that
+predates this plan: `frame()` reset `last_update_call_timer` after `update` returned, so `dt` left
+out the time spent inside `update`. The reported frame times were too low (0.08 ms per frame in dev
+mode at 50,000 sprites, faster than release), and any module with an expensive `update` animated
+too slowly. Moving the mouse sped things up, because event handling falls outside `update`. `dt`
+is now measured from the start of one `update` to the start of the next. The frame loop needs a
+window, so this fix has no automated test.
+
+`cargo test --workspace --no-fail-fast`: everything passes except the same two `remote_app.rs`
+tests noted in Step 0. `cargo clippy`: no new warnings in the changed crates. Manual check, done by
+the author: every checked-in module runs in debug, release and staged release with no new warning.
+That check was made before the `dt` fix.
+
+Measurement at 50,000 sprites, 800 x 600, vsync off, with the `dt` fix. Each figure is one 2 s
+window, done by the author. The hardware was not recorded.
+
+| Build | fps | Mean | Worst |
+|-------|-----|------|-------|
+| Staged release binary | 724.6 | 1.38 ms | 5.00 ms |
+| Dev mode, release player and module | 160.7 | 6.22 ms | 31.79 ms |
+| Dev mode, debug player and module | 8.2 | 121.26 ms | 122.98 ms |
+
+At this count a release build in either mode stays within a 60 Hz frame. Dev mode costs about 4.5x
+the staged binary, which fits the whole sprite list crossing the socket every frame. A debug build
+is unusable at this count, so debug-mode stress runs should use a few thousand sprites. Only one
+window per build was recorded, so these figures show orders of magnitude, not a benchmark.
 
 ## 5. Self-critique
 

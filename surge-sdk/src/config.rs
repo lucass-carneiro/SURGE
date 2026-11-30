@@ -66,7 +66,7 @@ pub struct BudgetsConfig {
 impl Default for BudgetsConfig {
     fn default() -> Self {
         Self {
-            max_sprites: 32,
+            max_sprites: 4096,
             max_textures: 32,
             max_glyphs: 4096,
             max_fonts: 16,
