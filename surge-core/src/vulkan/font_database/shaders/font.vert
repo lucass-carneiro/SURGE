@@ -10,6 +10,8 @@ struct InstanceRecord {
     mat4 model;
     vec4 color;
     vec4 subtexture_data;
+    // (min_x, min_y, max_x, max_y) in window pixels, the space of gl_FragCoord.
+    vec4 clip;
 };
 
 layout(buffer_reference, std430) readonly buffer InstanceRecordBuffer {
@@ -22,6 +24,7 @@ layout(push_constant) uniform constants {
 
 layout(location = 0) out vec2 uv;
 layout(location = 1) out vec4 color;
+layout(location = 2) flat out vec4 clip;
 
 vec2 get_subtexture_uv(vec2 original_uv, vec4 subtexture_data) {
     const vec3 extented_uv = vec3(original_uv, 1.0);
@@ -68,4 +71,5 @@ void main() {
     gl_Position = proj * view * instance_record.model * vec4(positions[gl_VertexIndex], 1.0f);
     uv = get_subtexture_uv(uv_coordinates[gl_VertexIndex], instance_record.subtexture_data);
     color = instance_record.color;
+    clip = instance_record.clip;
 }

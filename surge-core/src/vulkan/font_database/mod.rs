@@ -3,7 +3,8 @@ use super::{
     buffer::Buffer,
     ctx_graphics_pipeline::GraphicsPipelineBuilder,
     render_common::{
-        budget_overflow_message, letterbox, make_model_matrix, make_ortho_projection, make_view,
+        budget_overflow_message, clip_bounds, clip_bounds_to_window, letterbox, make_model_matrix,
+        make_ortho_projection, make_view, quad_outside_clip,
     },
 };
 use crate::errors::VulkanError;
@@ -47,6 +48,8 @@ struct InstanceRecord {
     _model: nalgebra::Matrix4<f32>,
     _color: nalgebra::Vector4<f32>,
     _subtexture_data: nalgebra::Vector4<f32>,
+    /// `(min_x, min_y, max_x, max_y)` in window pixels; see `clip_bounds_to_window`.
+    _clip: nalgebra::Vector4<f32>,
 }
 
 const INSTANCE_RECORD_STRUCT_SIZE: u64 = size_of::<InstanceRecord>() as u64;
@@ -74,6 +77,12 @@ pub struct FontDatabase {
     context: Rc<RefCell<VulkanContext>>,
 
     ci: CreateInfo,
+
+    /// Where the design resolution lands in the swapchain, as `letterbox` returns it. Computed
+    /// once: the player rebuilds every database with the swapchain, so the extent cannot change
+    /// while this database lives. `draw` sets the viewport and scissor from it and
+    /// `add_text_run` maps clip rectangles with it, so the two cannot disagree.
+    letterbox: (i32, i32, u32, u32),
 
     /// Number of glyph instances queued for the current frame.
     occupancy: u32,
@@ -478,9 +487,18 @@ impl FontDatabase {
             pipeline
         };
 
+        // Share the sprite pipeline's letterbox: the design resolution (ci.window_*) mapped into
+        // the swapchain, aspect preserved.
+        let letterbox = letterbox(
+            ci.window_width,
+            ci.window_height,
+            context.borrow().swapchain_extent(),
+        );
+
         Ok(Self {
             context,
             ci,
+            letterbox,
             occupancy: 0,
             dropped: 0,
             _frame_globals_ubo: frame_globals_ubo,
@@ -539,6 +557,20 @@ impl FontDatabase {
 
         let px = px_bucket(run.px_size);
 
+        // Once per run: the design-pixel bounds for the cull test, and the window-pixel bounds
+        // for the record. With no clip the bounds are already the largest finite rectangle, the
+        // same in any space, so the mapping is skipped.
+        let bounds = clip_bounds(run.clip);
+        let window_clip = match run.clip {
+            Some(_) => clip_bounds_to_window(
+                bounds,
+                self.letterbox,
+                self.ci.window_width,
+                self.ci.window_height,
+            ),
+            None => bounds,
+        };
+
         for (i, glyph) in run.glyphs.iter().enumerate() {
             // Counts every unprocessed glyph, including ones that would have drawn nothing.
             if self.occupancy >= self.ci.max_glyphs {
@@ -577,24 +609,35 @@ impl FontDatabase {
                 continue;
             }
 
-            self.emit_glyph_instance(&entry, glyph.x, glyph.y, run);
+            let (position, scale) = glyph_quad(glyph.x, glyph.y, &entry);
+
+            // Only here, after a new glyph's bitmap has been staged: `get_or_insert` has already
+            // reserved and cached its atlas cell, so skipping the staging for a culled glyph
+            // would leave that cell unwritten, and the glyph would sample it as a cache hit once
+            // it scrolls into view.
+            if quad_outside_clip(position, scale, bounds) {
+                continue;
+            }
+
+            self.emit_glyph_instance(&entry, position, scale, window_clip, run);
         }
     }
 
     /// Writes one glyph quad into the current frame's instance SSBO at the next free slot.
+    /// `clip` is the run's clip rectangle already in window pixels.
     fn emit_glyph_instance(
         &mut self,
         entry: &glyph_cache::GlyphEntry,
-        pen_x: f32,
-        pen_y: f32,
+        position: nalgebra::Vector2<f32>,
+        scale: nalgebra::Vector2<f32>,
+        clip: nalgebra::Vector4<f32>,
         run: &TextRun,
     ) {
-        let (position, scale) = glyph_quad(pen_x, pen_y, entry);
-
         let record = InstanceRecord {
             _model: make_model_matrix(position, scale, run.z),
             _color: run.color,
             _subtexture_data: glyph_cell_uv(entry.cell, ATLAS_SIZE),
+            _clip: clip,
         };
 
         let current_frame = self.context.borrow().current_frame;
@@ -765,10 +808,8 @@ impl FontDatabase {
             .borrow()
             .cmd_set_push_constants(self.pipeline_layout, &push_constant_data);
 
-        // Share the sprite pipeline's letterboxed viewport: design resolution into the swapchain,
-        // aspect preserved.
-        let target = self.context.borrow().swapchain_extent();
-        let (x, y, width, height) = letterbox(self.ci.window_width, self.ci.window_height, target);
+        // The letterbox stored in `new`, the same rectangle the clip bounds were mapped with.
+        let (x, y, width, height) = self.letterbox;
 
         let viewport = vk::Viewport::default()
             .x(x as f32)

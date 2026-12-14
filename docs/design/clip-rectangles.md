@@ -506,7 +506,7 @@ The manual check at a window, with `--features validation_layers`, windowed and 
 `windowed = false`, has not been run yet. No checked-in module sets a clip, so it checks that
 nothing changed for sprites with no clip and that `draw` letterboxes from the stored rectangle.
 
-### Step 5: Font pipeline (`surge-core`)
+### Step 5: **[DONE]** Font pipeline (`surge-core`)
 
 The same change for the font `InstanceRecord`, `font.vert`, `font.frag`, `FontDatabase::new` and
 `draw`. `add_text_run` computes the design-pixel bounds and the window-pixel bounds once per run
@@ -521,6 +521,34 @@ window-pixel bounds as arguments.
 `offset_of!` assertions. Manual, with validation layers: `surge-mod-text` and `surge-mod-2048`
 render as before, in a window and with `windowed = false`. The order of staging and culling has no
 automated test, because `add_text_run` needs a device; Step 6 checks it at the window.
+
+**Resolution:** The font `InstanceRecord` gained `_clip: Vector4<f32>` as its last field, after
+`_subtexture_data`, in Rust and in `font.vert`. The record has no `uint`, so no field order is
+forced and there is no padding. The vertex shader passes it to `font.frag` as a flat varying at
+location 2. The fragment shader samples the atlas into a local first, then runs the same half-open
+`gl_FragCoord` test as `sprite.frag` and discards outside it. `FontDatabase` gained a `letterbox`
+field, set in `new` from `letterbox` and the swapchain extent, and `draw` sets the viewport and the
+scissor from it and no longer reads the extent.
+
+`add_text_run` computes `clip_bounds` and, when the run has a clip, `clip_bounds_to_window` once,
+before the glyph loop. The `glyph_quad` call moved from `emit_glyph_instance` into the loop. It
+runs after the bitmap of a new glyph has been staged, and `quad_outside_clip` follows it directly
+and `continue`s past a culled glyph. The `draws_nothing()` check and the glyph budget check stay
+where they were. `emit_glyph_instance` now takes the quad's position and scale and the window-pixel
+bounds instead of the pen position. A comment at the cull test states why it must come after the
+staging. There were no deviations from the plan.
+
+`gpu_struct_layout_matches_glsl` in `font_database/tests.rs` now asserts the offsets 0, 64, 80 and
+96 for the four fields, a size of 112 and an alignment of 16. The build recompiled both font
+shaders without error. `cargo test --workspace --no-fail-fast` passes and
+`cargo clippy --workspace --all-targets` reports no warnings. The changed Rust files are formatted.
+`cargo fmt --check` reports one diff, in `surge-mod-stress/src/lib.rs`, which this step did not
+touch and which dates from Step 1.
+
+The manual check at a window, with `--features validation_layers`, windowed and with
+`windowed = false`, has not been run yet. No checked-in module sets a clip on a text run, so it
+checks that text with no clip renders as before and that `draw` letterboxes from the stored
+rectangle.
 
 ### Step 6: Demonstration, measurement, docs
 
