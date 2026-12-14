@@ -10,6 +10,9 @@ struct InstanceRecord {
     mat4 model;
     vec4 color;
     vec4 subtexture_data;
+    // (min_x, min_y, max_x, max_y) in window pixels, the space of gl_FragCoord. Placed before
+    // `material` so the uint stays last and the Rust struct needs no interior padding.
+    vec4 clip;
     uint material;
 };
 
@@ -24,6 +27,7 @@ layout(push_constant) uniform constants {
 layout(location = 0) out vec2 uv;
 layout(location = 1) out vec4 color;
 layout(location = 2) flat out uint material;
+layout(location = 3) flat out vec4 clip;
 
 vec2 get_subtexture_uv(vec2 original_uv, vec4 subtexture_data) {
     const vec3 extented_uv = vec3(original_uv, 1.0);
@@ -71,4 +75,5 @@ void main() {
     uv = get_subtexture_uv(uv_coordinates[gl_VertexIndex], instance_record.subtexture_data);
     color = instance_record.color;
     material = instance_record.material;
+    clip = instance_record.clip;
 }

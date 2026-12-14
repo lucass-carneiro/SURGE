@@ -4,8 +4,8 @@ use super::{
     ctx_graphics_pipeline::GraphicsPipelineBuilder,
     image::srgb_to_linear,
     render_common::{
-        budget_overflow_message, letterbox, make_model_matrix, make_ortho_projection, make_view,
-        subtexture_uv_transform,
+        budget_overflow_message, clip_bounds, clip_bounds_to_window, letterbox, make_model_matrix,
+        make_ortho_projection, make_view, quad_outside_clip, subtexture_uv_transform,
     },
     texture::Texture,
 };
@@ -48,11 +48,17 @@ const FRAME_GLOBALS_STRUCT_SIZE: u64 = size_of::<FrameGlobals>() as u64;
 /// Provided via SSBO (needs to be 16 byte aligned)
 /// One entry per sprite
 /// Indexed by gl_InstanceID (or equivalent)
+///
+/// `_clip` sits before `_material_id` on purpose: std430 aligns a vec4 to 16 bytes while a
+/// `Vector4<f32>` here is aligned to 4, so a vec4 after the `u32` would land at different
+/// offsets on the two sides. With the `u32` last, the only padding is at the tail.
 #[repr(C, align(16))]
 struct InstanceRecord {
     _model: nalgebra::Matrix4<f32>,
     _color: nalgebra::Vector4<f32>,
     _subtexture_data: nalgebra::Vector4<f32>,
+    /// `(min_x, min_y, max_x, max_y)` in window pixels; see `clip_bounds_to_window`.
+    _clip: nalgebra::Vector4<f32>,
     _material_id: u32,
 }
 
@@ -72,6 +78,12 @@ pub struct SpriteDatabase {
 
     /// Creation info
     ci: CreateInfo,
+
+    /// Where the design resolution lands in the swapchain, as `letterbox` returns it. Computed
+    /// once: the player rebuilds every database with the swapchain, so the extent cannot change
+    /// while this database lives. `draw` sets the viewport and scissor from it and
+    /// `add_instance` maps clip rectangles with it, so the two cannot disagree.
+    letterbox: (i32, i32, u32, u32),
 
     /// The number of elements currently in the database
     occupancy: u32,
@@ -440,9 +452,19 @@ impl SpriteDatabase {
             pipeline
         };
 
+        // The design resolution (ci.window_*) defines the ortho projection; the swapchain is
+        // whatever size the surface actually is (the monitor, when borderless fullscreen). Map
+        // the former into the latter, letterboxed so the aspect ratio is preserved.
+        let letterbox = letterbox(
+            ci.window_width,
+            ci.window_height,
+            context.borrow().swapchain_extent(),
+        );
+
         Ok(Self {
             context,
             ci,
+            letterbox,
             occupancy: 0,
             dropped: 0,
             _frame_globals_ubo: frame_globals_ubo,
@@ -475,6 +497,13 @@ impl SpriteDatabase {
             return;
         }
 
+        // Before the budget check, so a sprite that cannot be seen never takes a slot and is
+        // never counted as dropped.
+        let bounds = clip_bounds(aii.clip);
+        if quad_outside_clip(aii.position, aii.scale, bounds) {
+            return;
+        }
+
         if self.occupancy >= self.ci.max_sprites {
             self.dropped = self.dropped.saturating_add(1);
             return;
@@ -501,6 +530,18 @@ impl SpriteDatabase {
             None => full_texture_uv_transform(),
         };
 
+        // With no clip the bounds are already the largest finite rectangle, the same in any
+        // space, so the mapping is skipped.
+        let clip = match aii.clip {
+            Some(_) => clip_bounds_to_window(
+                bounds,
+                self.letterbox,
+                self.ci.window_width,
+                self.ci.window_height,
+            ),
+            None => bounds,
+        };
+
         let current_frame = self.context.borrow().current_frame;
 
         let instance_records_slice: &mut [InstanceRecord] = unsafe {
@@ -514,6 +555,7 @@ impl SpriteDatabase {
             _model: make_model_matrix(aii.position, aii.scale, aii.z),
             _color: aii.color_multiplier,
             _subtexture_data: subtexture_data,
+            _clip: clip,
             _material_id: aii.texture_id as u32,
         };
 
@@ -740,11 +782,8 @@ impl SpriteDatabase {
             .borrow()
             .cmd_set_push_constants(self.pipeline_layout, &push_constant_data);
 
-        // The design resolution (ci.window_*) defines the ortho projection; the swapchain is
-        // whatever size the surface actually is (the monitor, when borderless fullscreen). Map
-        // the former into the latter, letterboxed so the aspect ratio is preserved.
-        let target = self.context.borrow().swapchain_extent();
-        let (x, y, width, height) = letterbox(self.ci.window_width, self.ci.window_height, target);
+        // The letterbox stored in `new`, the same rectangle the clip bounds were mapped with.
+        let (x, y, width, height) = self.letterbox;
 
         let viewport = vk::Viewport::default()
             .x(x as f32)
@@ -923,17 +962,25 @@ mod tests {
 
     /// `FrameGlobals` and `InstanceRecord` are written byte-for-byte into
     /// buffers the shader reads under a fixed std140/std430 layout
-    /// (sprite.vert:4-13). This pins the Rust-side size/align to those
-    /// layouts so a reordered or added field is caught here instead of
-    /// silently desyncing from the GLSL.
+    /// (sprite.vert:4-17). This pins the Rust-side size, align and field
+    /// offsets to those layouts so a reordered or added field is caught here
+    /// instead of silently desyncing from the GLSL. The offsets are copied by
+    /// hand from the std430 rules; nothing reads the shader's layout back.
     #[test]
     fn gpu_struct_layout_matches_glsl() {
+        use std::mem::offset_of;
+
         // std140 uniform block: 2x mat4, each 64 bytes / 16-byte aligned.
         assert_eq!(size_of::<FrameGlobals>(), 128);
 
-        // std430 array element: mat4 (64) + vec4 (16) + vec4 (16) + uint (4),
+        // std430 array element: mat4 (64) + vec4 (16) + vec4 (16) + vec4 (16) + uint (4),
         // padded up to the struct's own 16-byte alignment.
-        assert_eq!(size_of::<InstanceRecord>(), 112);
+        assert_eq!(offset_of!(InstanceRecord, _model), 0);
+        assert_eq!(offset_of!(InstanceRecord, _color), 64);
+        assert_eq!(offset_of!(InstanceRecord, _subtexture_data), 80);
+        assert_eq!(offset_of!(InstanceRecord, _clip), 96);
+        assert_eq!(offset_of!(InstanceRecord, _material_id), 112);
+        assert_eq!(size_of::<InstanceRecord>(), 128);
         assert_eq!(std::mem::align_of::<InstanceRecord>(), 16);
     }
 }

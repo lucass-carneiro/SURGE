@@ -469,7 +469,7 @@ does in practice. It does mean that the
 passes, `cargo clippy --workspace --all-targets` reports no warnings, and the two changed files are
 formatted with rustfmt.
 
-### Step 4: Sprite pipeline (`surge-core`)
+### Step 4: **[DONE]** Sprite pipeline (`surge-core`)
 
 Add `clip` to the sprite `InstanceRecord` and to `sprite.vert`, pass it flat to `sprite.frag`, and
 add the discard after the texture sample (§3.4). `SpriteDatabase::new` computes the letterbox
@@ -484,6 +484,27 @@ the test and not only a wrong total size. The build compiles the GLSL (`build.rs
 otherwise). Manual, with `--features validation_layers`: the checked-in modules render as before,
 with no validation message, in a window and with `windowed = false`. The fullscreen run is what
 shows that `draw` still letterboxes correctly from the stored rectangle.
+
+**Resolution:** The sprite `InstanceRecord` gained `_clip: Vector4<f32>` between
+`_subtexture_data` and `_material_id`, in Rust and in `sprite.vert`. The vertex shader passes it
+to `sprite.frag` as a flat varying at location 3. The fragment shader samples the texture into a
+local first, then runs the half-open `gl_FragCoord` test of §3.4 and discards outside it.
+`SpriteDatabase` gained a `letterbox` field. `new` sets it from `letterbox` and the swapchain
+extent, and `draw` sets the viewport and the scissor from it and no longer reads the extent.
+`add_instance` calls `clip_bounds` and `quad_outside_clip` after the `texture_id` check and before
+the budget check. It fills `_clip` with `clip_bounds_to_window` of the bounds when the sprite has
+a clip, and with the unmapped bounds when it has none. The three helpers in `render_common.rs`
+lost their `#[allow(dead_code)]`, since each now has a caller. There were no deviations from the
+plan.
+
+`gpu_struct_layout_matches_glsl` now asserts the offsets 0, 64, 80, 96 and 112 for the five
+fields, a size of 128 and an alignment of 16. The build recompiled both shaders without error.
+`cargo test --workspace --no-fail-fast` passes, `cargo clippy --workspace --all-targets` reports
+no warnings, and `cargo fmt --check` is clean.
+
+The manual check at a window, with `--features validation_layers`, windowed and with
+`windowed = false`, has not been run yet. No checked-in module sets a clip, so it checks that
+nothing changed for sprites with no clip and that `draw` letterboxes from the stored rectangle.
 
 ### Step 5: Font pipeline (`surge-core`)
 

@@ -108,7 +108,6 @@ pub(crate) fn letterbox(
 ///   finite, gives the canonical empty value `(0, 0, 0, 0)`. A bad rectangle then hides its item
 ///   instead of silently disabling the clip.
 /// - Any other rectangle gives its fields unchanged.
-#[allow(dead_code)] // Called by the instanced-quad databases once they carry the clip.
 pub(crate) fn clip_bounds(clip: Option<ClipRect>) -> nalgebra::Vector4<f32> {
     let Some(clip) = clip else {
         return nalgebra::Vector4::new(f32::MIN, f32::MIN, f32::MAX, f32::MAX);
@@ -137,7 +136,6 @@ pub(crate) fn clip_bounds(clip: Option<ClipRect>) -> nalgebra::Vector4<f32> {
 /// would otherwise overflow to infinity; clamping keeps the bounds finite for the shader and keeps
 /// a valid rectangle valid. The mapping never reverses the order of two coordinates, so empty
 /// bounds stay empty.
-#[allow(dead_code)] // Called by the instanced-quad databases once they carry the clip.
 pub(crate) fn clip_bounds_to_window(
     bounds: nalgebra::Vector4<f32>,
     letterbox: (i32, i32, u32, u32),
@@ -166,7 +164,6 @@ pub(crate) fn clip_bounds_to_window(
 /// inside it. A quad of which any pixel centre lies inside the bounds is never rejected. With the
 /// bounds of `None` a quad is rejected only if it lies wholly at or beyond `f32::MIN` or
 /// `f32::MAX`, which is never on screen.
-#[allow(dead_code)] // Called by the instanced-quad databases once they carry the clip.
 pub(crate) fn quad_outside_clip(
     position: nalgebra::Vector2<f32>,
     scale: nalgebra::Vector2<f32>,
