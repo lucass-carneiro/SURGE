@@ -1,6 +1,7 @@
 mod app;
 mod assets;
 mod canvas;
+mod clip;
 pub mod config;
 mod dev;
 mod input;
@@ -18,6 +19,7 @@ pub use winit;
 pub use app::SurgeApp;
 pub use assets::resolve_asset_path;
 pub use canvas::{CanvasError, SpriteCanvas};
+pub use clip::ClipRect;
 pub use dev::run_dev_module;
 pub use input::KeyEvent;
 pub use logging::init_env_logger;

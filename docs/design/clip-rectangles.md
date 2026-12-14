@@ -330,7 +330,7 @@ logic that faces the GPU is kept in pure helpers. Steps 4, 5 and 6 also have a m
 window, because nothing else exercises the shaders (§5). Tests go in files separate from the module
 code.
 
-### Step 0: `ClipRect` (`surge-sdk`, no GPU)
+### Step 0: **[DONE]** `ClipRect` (`surge-sdk`, no GPU)
 
 Add `ClipRect` with `intersect` in a new module next to `sprite.rs`, re-exported from `lib.rs`.
 Derive `Debug`, `Clone`, `Copy`, `PartialEq`, `Serialize`, `Deserialize`. Its rustdoc states the
