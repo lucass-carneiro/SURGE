@@ -1,8 +1,8 @@
 # Clip rectangles for sprites and text runs
 
-**Status:** Draft. The two structural decisions in §3.0 were settled with the author. The items in
-§6 are proposed defaults that are deliberately left open for review before Step 0 starts. No code
-has been written.
+**Status:** Draft. The four decisions in §3.0 were settled with the author. The other items in §6
+are proposed defaults that are deliberately left open for review before Step 0 starts. No code has
+been written.
 
 ---
 
@@ -30,7 +30,7 @@ Out of scope, on purpose:
 Any region that shows part of something larger needs clipping: a scrolling list, a text box with
 more lines than fit, a viewport into a map, a progress bar that reveals a strip of a sprite. The
 engine has no way to express it. The only scissor is the letterbox, set once per draw call for the
-whole frame (`sprite_database/mod.rs:750`, `font_database/mod.rs:783`).
+whole frame (`sprite_database/mod.rs:758`, `font_database/mod.rs:782`).
 
 A module can work around it for sprites and cannot for text:
 
@@ -48,14 +48,16 @@ A module can work around it for sprites and cannot for text:
 
 | # | Decision | Choice | Rationale |
 |---|----------|--------|-----------|
-| 1 | How the renderer cuts | **A rectangle per instance, tested in the fragment shader** | Each database keeps its single draw call. The cut is exact at any scale and any letterbox, because it is evaluated per pixel in design space. A discarded fragment writes neither colour nor depth. It keeps working if sprites are ever rotated, which clamping the quad in the vertex shader would not. A Vulkan scissor per group of instances would split each database's one draw into many, round the rectangle to whole window pixels on the CPU, and tie batching to submission order. |
+| 1 | How the renderer cuts | **A rectangle per instance, tested in the fragment shader** | Each database keeps its single draw call. The cut is made per window pixel at any scale and any letterbox (§3.4). A discarded fragment writes neither colour nor depth. It keeps working if sprites are ever rotated, which clamping the quad in the vertex shader would not. A Vulkan scissor per group of instances could cut the same pixels, but it would split each database's one draw into many and tie batching to submission order. |
 | 2 | How a module states it | **A field on each item** | The canvas is stateless today: every call carries everything it needs. A `set_clip` on the canvas would add hidden state to the trait, and the dev-mode proxy would have to resolve it into per-item rectangles anyway, because sprites and text runs travel in separate lists (`CanvasOps`, `wire.rs:52`). |
+| 3 | Shape of `ClipRect` | **The `min` and `max` corners** | They are what the shader consumes and what `intersect` computes. An edge passes through `intersect` unchanged, so an item clipped by `outer` and one clipped by `outer.intersect(&inner)` have the same edge bit for bit wherever `outer` supplies it. `origin` and `extent`, the shape of `SubTextureInfo`, would rebuild the far edge as `origin + extent`, which can differ from the operand's edge by one rounding step and can overflow. |
+| 4 | What the fragment test compares | **`gl_FragCoord` against the rectangle in window pixels** | `gl_FragCoord.xy` is the exact pixel centre and is the same for every instance, so all instances with the same rectangle keep the same pixels and the half-open rule of §3.2 holds without exception. Comparing an interpolated design-space position instead would leave each instance with its own interpolation and sub-pixel snapping error, and a ragged edge or a seam wherever a pixel centre lies on a clip edge. The chosen test also needs no interpolated varying and does not read the model or view matrix. |
 
 ### 3.1 The data path
 
 ```
 MODULE
-  InstanceInfo { .., clip: Some(ClipRect { origin, extent }) }   canvas.add_instance
+  InstanceInfo { .., clip: Some(ClipRect { min, max }) }         canvas.add_instance
   canvas.draw_text_clipped(&shaped, origin, anchor, color, z, clip)
         └─► TextRun { .., clip: Some(..) }                        canvas.add_text_run
 
@@ -64,22 +66,22 @@ WIRE (dev mode)
 
 PLAYER
   add_instance / add_text_run
-      clip_bounds(Option<ClipRect>) -> vec4 (min_x, min_y, max_x, max_y)     pure
-      skip the instance if its quad lies wholly outside the bounds          pure
-      write the vec4 into InstanceRecord.clip
+      clip_bounds(Option<ClipRect>) -> (min_x, min_y, max_x, max_y), design pixels   pure
+      skip the quad if it lies wholly outside the bounds (§3.5)                     pure
+      clip_bounds_to_window(bounds, letterbox, design size) -> window pixels        pure
+      write the window-pixel vec4 into InstanceRecord.clip
 
 GPU
-  vertex:    design_pos = (model * vertex).xy      -> varying, interpolated
-             clip       = instance_record.clip     -> varying, flat
-  fragment:  if design_pos is not inside clip: discard
+  vertex:    clip = instance_record.clip     -> varying, flat
+  fragment:  sample the texture, then: if gl_FragCoord.xy is not inside clip: discard
 ```
 
 ### 3.2 `ClipRect` (`surge-sdk`)
 
 ```rust
 pub struct ClipRect {
-    pub origin: Vector2<f32>,   // top-left, design pixels, y-down
-    pub extent: Vector2<f32>,   // width and height, design pixels
+    pub min: Vector2<f32>,   // top-left corner, design pixels, y-down; inside the rectangle
+    pub max: Vector2<f32>,   // bottom-right corner, design pixels; outside the rectangle
 }
 
 impl ClipRect {
@@ -88,69 +90,146 @@ impl ClipRect {
 ```
 
 - The space is the one sprites are placed in and the cursor is reported in.
-- The naming follows `SubTextureInfo` (`origin`, `extent`). Unlike it, the values are `f32`,
-  because a clip edge does not have to sit on a whole pixel.
-- The rectangle is half-open: a point is inside when `min <= p < max`. Two regions that share an
-  edge then never both draw the pixel on it and never leave a gap.
-- An empty rectangle (an extent of zero or less on either axis) clips everything. `intersect` of
-  two rectangles that do not overlap returns an empty one.
+- The fields are the two corners, and not `origin` and `extent` as in `SubTextureInfo` (§3.0,
+  row 3). The area of a panel at `position` with `size` is
+  `ClipRect { min: position, max: position + size }`. The values are `f32`, because a clip edge
+  does not have to sit on a whole pixel.
+- The rectangle is half-open: a point is inside when `min <= p < max`. Two regions that state a
+  shared edge with the same value never both draw a pixel on it and never leave a gap (§3.4).
+- An empty rectangle (`max <= min` on either axis) clips everything. `intersect` of two rectangles
+  that do not overlap is empty by this rule with no special case, and so is the result when either
+  operand is empty.
+- `intersect` takes the larger `min` and the smaller `max` on each axis, so every edge of the
+  result is an edge of one operand, unchanged.
+- `intersect` returns an empty rectangle when any component of either operand is not finite. It
+  cannot be written with `f32::max` and `f32::min` alone: both return the other operand when one
+  is NaN, which would turn a bad rectangle into a valid one and contradict §3.3.
 - A scroll area inside another scroll area is `outer.intersect(&inner)`, computed by the module.
 
 ### 3.3 The instance record and the "no clip" encoding
 
-Both records gain one `vec4 clip` holding `(min_x, min_y, max_x, max_y)`:
+Both records gain one `vec4 clip` holding `(min_x, min_y, max_x, max_y)` in window pixels:
 
 | Record | Today | With `clip` |
 |--------|-------|-------------|
 | Sprite `InstanceRecord` | mat4, vec4, vec4, uint: 100 bytes, padded to **112** | mat4, vec4, vec4, **vec4**, uint: 116 bytes, padded to **128** |
 | Font `InstanceRecord` | mat4, vec4, vec4: **96** | mat4, vec4, vec4, **vec4**: **112** |
 
-In the sprite record the new field goes before `material`, so the `uint` stays last and the struct
-keeps a single run of tail padding. Both layouts are `std430` on the GLSL side and
-`#[repr(C, align(16))]` on the Rust side.
+Both layouts are `std430` on the GLSL side and `#[repr(C, align(16))]` on the Rust side. In the
+sprite record the new field goes before `material`, so the `uint` stays last. The order is required
+for correctness. `std430` aligns a `vec4` to 16 bytes, while a `nalgebra::Vector4<f32>` inside a
+`#[repr(C)]` struct is aligned to 4. A `vec4` placed after the `uint` would sit at offset 112 in the
+shader and at offset 100 in the Rust struct. With the `uint` last, the only padding is at the tail,
+where `align(16)` on the Rust side and the array stride on the GLSL side agree.
 
-One pure function, `clip_bounds`, turns `Option<ClipRect>` into the four floats:
+The four floats are made by two pure functions.
+
+`clip_bounds` turns `Option<ClipRect>` into bounds in design pixels. The cull test of §3.5 works on
+these:
 
 - `None` becomes the largest finite rectangle (`f32::MIN` to `f32::MAX` on both axes). Infinities
-  are avoided because GLSL does not promise how they compare.
-- A rectangle with any non-finite component becomes an empty rectangle. A bad value then hides the
-  item instead of silently disabling the clip.
-- An empty rectangle is passed through and discards every fragment.
+  and NaN are kept out of the record because a Vulkan implementation may assume that shader
+  operands are neither, unless the shader asks for `SignedZeroInfNanPreserve`.
+- `Some` becomes `(min, max)`, the fields as they are.
+- A rectangle that is empty, or that has a field that is not finite, becomes the one canonical
+  empty value `(0, 0, 0, 0)`. A bad value then hides the item instead of silently disabling the
+  clip.
+
+`clip_bounds_to_window` maps those bounds to window pixels. The record holds the result and the
+shader tests against it (§3.4). The function takes the letterbox rectangle and the design size, and
+is the inverse of the existing `window_to_design`:
+
+```
+window_x = design_x * letterbox_width  / design_width  + letterbox_x
+window_y = design_y * letterbox_height / design_height + letterbox_y
+```
+
+- The product is formed before the division, and no scale factor is precomputed. For a design
+  coordinate on a whole or half pixel the product is exact, so the quotient is the correctly
+  rounded value of the true one. An edge that truly falls on a pixel centre is then computed as
+  exactly that centre, and the half-open rule decides the pixel instead of a rounding error.
+- The result is clamped to `f32::MIN ..= f32::MAX`. A large finite bound times a letterbox scale
+  above one overflows to infinity. Clamping keeps the record finite and keeps a rectangle that is
+  valid in design pixels valid. Treating the overflow as an empty rectangle would hide an item
+  whose rectangle is only very large, for example one that bounds a single axis and puts
+  `f32::MAX` on the other, and it would hide it in fullscreen and not in a window.
+- An instance with no clip does not go through the mapping. Its record gets the largest finite
+  rectangle as it is. Every sprite and run that exists today is such an instance, and four
+  divisions for each would buy nothing.
+- The canonical empty value maps to a rectangle with `min == max`, which is still empty. It does
+  not reach a record in practice, because the cull test rejects it first.
+
+Each database computes the letterbox rectangle once, in `new`, and stores it. `draw` recomputes it
+every frame today (`sprite_database/mod.rs:747`, `font_database/mod.rs:771`). It changes to set the
+viewport and the scissor from the stored value, so the clip mapping and the viewport come from one
+value and cannot disagree. Storing it is valid because the player rebuilds both databases whenever
+it rebuilds the swapchain (`surge-player/src/lib.rs:160`), so the extent cannot change during the
+life of a database.
+
+The two functions together guarantee that the shader never sees a non-finite bound, and the
+canonical empty value is what the cull test of §3.5 recognises.
 
 Every instance carries a rectangle, clipped or not, so the shaders have no branch on "is there a
 clip".
 
 ### 3.4 The shaders
 
-Vertex shader, both pipelines. The design-space position is the model transform alone: the view
-matrix is built with the eye at the origin (`make_view`, `render_common.rs:40`) and does not move
-x or y.
+Vertex shader, both pipelines. It only passes the rectangle on:
 
 ```glsl
-layout(location = N)   out vec2 design_pos;
-layout(location = N+1) flat out vec4 clip;
+layout(location = N) flat out vec4 clip;
 
-vec4 world = instance_record.model * vec4(positions[gl_VertexIndex], 1.0f);
-gl_Position = proj * view * world;
-design_pos  = world.xy;
-clip        = instance_record.clip;
+clip = instance_record.clip;
 ```
 
-Fragment shader, both pipelines, before sampling:
+Fragment shader, both pipelines, **after** the texture is sampled:
 
 ```glsl
-if (!(all(greaterThanEqual(design_pos, clip.xy)) && all(lessThan(design_pos, clip.zw)))) {
+layout(location = N) flat in vec4 clip;
+
+vec4 texel = texture(...);   // unchanged, in uniform control flow
+
+bool inside = all(greaterThanEqual(gl_FragCoord.xy, clip.xy))
+           && all(lessThan(gl_FragCoord.xy, clip.zw));
+if (!inside) {
     discard;
 }
 ```
 
-The test is written as "keep if inside" and negated. A NaN in either operand makes every
-comparison false, so the fragment is discarded. Written the other way round ("discard if
-outside"), a NaN would draw unclipped.
+The sample comes first because GLSL leaves implicit derivatives undefined after a `discard` that
+only some fragments of a primitive take, and `texture()` needs them to pick its level of detail
+and, in the sprite pipeline, for anisotropic filtering. Sampling before the test costs one fetch
+for a fragment that is then thrown away, and only on quads that straddle a clip edge, because §3.5
+removes the ones wholly outside.
 
-`design_pos` is interpolated across a quad under an orthographic projection, so it is exactly
-linear, and it is evaluated at pixel centres. The clip edge therefore lands on the window's pixel
-grid: a hard edge, the same quality a scissor would give, with no rounding done on the CPU.
+The test is written as "keep if inside" and negated, so that a NaN, if it compares as IEEE says,
+discards the fragment instead of drawing it unclipped. This is a second line of defence and not a
+guarantee: the implementation may assume there are no NaNs (§3.3). The guarantee is that neither
+operand can be one. `gl_FragCoord` is always finite, and §3.3 keeps the bounds finite.
+
+`gl_FragCoord.xy` is the centre of the pixel in framebuffer coordinates: `(i + 0.5, j + 0.5)` with
+the origin at the top-left corner of the swapchain image, letterbox bars included. That is why the
+bounds carry the letterbox offset. The value is exact and does not depend on the instance, on the
+model matrix or on the view matrix. Two consequences:
+
+- **Instances agree.** Every instance with the same rectangle makes the same decision for a pixel,
+  and two rectangles that share an edge value split the pixels along it with no gap and no
+  overlap. A row of glyphs is cut along one straight line. The result is the one a scissor
+  rectangle per instance would give, with each edge rounded to the nearest pixel boundary.
+- **The rectangle is in screen space.** It is fixed to the letterboxed image. Today that is the
+  same as world space, because both databases build the view matrix with the eye at x = y = 0
+  (`make_view`, `render_common.rs:40`, called with a zero vector). A camera that moves the eye
+  would leave clip rectangles where they are on screen, which is what a scroll area wants. The
+  CPU cull of §3.5 would then have to move the quad into screen space before comparing.
+
+One relation stays inexact: a clip edge against the edge of a quad drawn at the same design
+coordinate. The quad's edge goes through the shader's matrices and the rasterizer's sub-pixel
+snapping (`subPixelPrecisionBits`, of which the specification requires only 4). The clip edge goes
+through the mapping of §3.3. Where the true edge lies exactly on a pixel centre, the two can land on
+different sides of it. A quad that exactly fills its clip rectangle can then lose one row or column
+of pixels at that edge. It can never gain one, because the clip only removes pixels. At the design
+resolution an edge on a whole design pixel is half a pixel away from every centre and is safe. An
+edge on a half pixel, or an edge under a fractional letterbox scale, can hit the case.
 
 ### 3.5 Culling on the CPU
 
@@ -161,13 +240,42 @@ fragment. The player skips it instead, before writing the record:
   the min and max of the two corners.
 - A glyph's quad is known after the glyph cache lookup (`glyph_quad`, `glyph_cache.rs:137`).
 
+The test works in design pixels, on the bounds `clip_bounds` returns, before they are mapped to
+window pixels. It rejects a quad when the bounds are the canonical empty value, or when on either
+axis `quad_max <= clip_min` or `quad_min >= clip_max`. This matches the half-open rule of §3.2: a
+quad that only touches the rectangle from outside covers no pixel centre inside it. The test must
+never reject a quad of which a pixel lies inside the rectangle, and it never does. It rejects only
+when the two half-open rectangles share no point in design pixels, and the mapping of §3.3 never
+reverses the order of two coordinates, so they share no pixel centre in window pixels either.
+
 This is a pure function of two rectangles, tested without a GPU. It matters for the per-frame
 instance budgets more than for fill rate: a module that submits a long list or a long text and lets
 the clip rectangle select the visible part spends budget only on what can be seen.
 
+Where the test sits in each function matters:
+
+- **Sprites.** In `add_instance` it runs after the `texture_id` check and **before** the budget
+  check. A culled sprite then never takes a slot and is never counted as dropped. Run after the
+  budget check, a module at a full budget would be warned about sprites that could not have been
+  seen.
+- **Glyphs.** In `add_text_run` it runs immediately before `emit_glyph_instance`, **after** the
+  new glyph's bitmap has been staged for upload. `get_or_insert` reserves the atlas cell and
+  caches the entry on the first lookup. If a culled glyph skipped the staging, its cell would
+  never be written, and the same glyph would be a cache hit that samples an unwritten cell as soon
+  as it scrolls into view. Scrolling text into a clip rectangle is the main use of this plan, so
+  this order is not optional.
+- The glyph budget check stays where it is, at the top of the loop. Once the glyph buffer is full
+  the rest of the run is counted as dropped without being looked up, so the count can include
+  glyphs the clip would have culled. It is already an upper bound today, since it includes glyphs
+  that draw nothing. This is the false warning that the sprite order above avoids, and for glyphs
+  it is accepted: a run that lies wholly outside its rectangle still raises the warning when it
+  arrives at a full buffer. Avoiding it would mean looking up, and on a miss rasterizing, every
+  glyph of every run past a full buffer, only to learn that it is culled.
+
 It does not reduce the work of the module, of the dev-mode wire, or of glyph rasterization. A glyph
 is rasterized into the atlas before its quad is known, so a culled glyph still costs a cache entry
-the first time it appears.
+and an atlas cell the first time it appears. The atlas is one fixed page with no eviction, so a
+long clipped text fills it with glyphs that may never be shown.
 
 ### 3.6 The module-facing API
 
@@ -184,38 +292,55 @@ canvas.draw_text_clipped(&shaped, origin, anchor, color, z, panel);
 ```
 
 `InstanceInfo` is built by struct literal and has no `Default`, so every existing literal gains
-`clip: None`: three in `surge-mod-2048`, two in `surge-mod-default`, and the test fixtures in
-`surge-sdk` (`sprite.rs`, `proxy.rs`, `wire.rs`, `dev.rs`). A module outside this repository fails
-to compile until it adds the field, which is the intended signal.
+`clip: None`: three in `surge-mod-2048`, two in `surge-mod-default`, one in `surge-mod-stress`,
+and the test fixtures in `surge-sdk` (`sprite.rs`, `proxy.rs`, `wire.rs`, `dev.rs`). A module
+outside this repository fails to compile until it adds the field, which is the intended signal.
 
 `draw_text` keeps its five arguments and forwards to the same code with `None`. It has seven call
-sites, and none of them wants a clip. Whether to change its signature instead is §6.1.
+sites (five in `surge-mod-text`, one in `surge-mod-2048`, one in `surge-sdk/tests/shaping.rs`), and
+none of them wants a clip. Whether to change its signature instead is §6.1.
 
 The clip applies to a whole text run. A run is one line in one style, so this is the natural grain,
 and it keeps `TextRun` at one rectangle regardless of glyph count.
 
 ### 3.7 What it costs
 
-- **GPU memory and upload.** 16 bytes more per instance in both databases: 112 to 128 for sprites,
-  96 to 112 for glyphs. The instance buffers are rewritten in full each frame, so this is 14 to 17
-  percent more bytes written per frame.
+- **GPU memory.** 16 bytes more per record in both databases: 112 to 128 for sprites, 96 to 112
+  for glyphs. Each database allocates its whole budget once per frame in flight (two), so the
+  allocation grows by 32 bytes per unit of budget: 128 KiB per database at the default 4096, and
+  1.6 MB for the sprite database at the 50,000 that `surge-mod-stress` configures.
+- **Upload.** Only the records queued in a frame are written, so the bytes written per queued
+  instance grow by 14 percent for sprites and 17 percent for glyphs.
 - **Dev-mode wire.** One byte per sprite and per run when there is no clip; 17 bytes when there is.
-- **Fragment shader.** One comparison and a possible `discard` per fragment. A shader that can
-  discard gives up early depth testing. Both pipelines blend and draw few overlapping layers, so
-  this is expected to be unmeasurable, and the last step measures it instead of assuming.
+- **CPU.** One rectangle comparison per sprite and per glyph for the cull. Four multiplications
+  and four divisions per clipped sprite and per clipped run for the mapping, and none for an item
+  with no clip.
+- **Fragment shader.** One more flat varying, one rectangle test and a possible `discard` per
+  fragment. A shader that can discard cannot write depth before it has run, which limits what the
+  early depth test can save. The modules in this repository draw few overlapping layers, so this is
+  expected to be unmeasurable. Step 6 measures the varying and the test for the sprite pipeline. It
+  does not measure the early depth cost: `surge-mod-stress` tiles the screen with one layer of
+  sprites that do not overlap, so it has no hidden fragment for the early depth test to save. That
+  cost, and every cost of the font pipeline, which has no stress module, stay expectations (§5).
 
 ## 4. Implementation plan
 
-Each step compiles and is testable on its own. No step needs a GPU or a window: the logic that
-faces the GPU is kept in pure helpers. Tests go in files separate from the module code.
+Each step compiles and is testable on its own. No automated test needs a GPU or a window: the
+logic that faces the GPU is kept in pure helpers. Steps 4, 5 and 6 also have a manual check at a
+window, because nothing else exercises the shaders (§5). Tests go in files separate from the module
+code.
 
 ### Step 0: `ClipRect` (`surge-sdk`, no GPU)
 
 Add `ClipRect` with `intersect` in a new module next to `sprite.rs`, re-exported from `lib.rs`.
-Derive `Debug`, `Clone`, `Copy`, `PartialEq`, `Serialize`, `Deserialize`. Nothing uses it yet.
+Derive `Debug`, `Clone`, `Copy`, `PartialEq`, `Serialize`, `Deserialize`. Its rustdoc states the
+coordinate space, the half-open rule and what an empty rectangle does (§3.2). Nothing uses it yet.
 
 **Verification:** unit tests for `intersect`: overlapping, nested, touching at an edge (empty),
-disjoint (empty), and an operand that is already empty. A postcard round-trip test.
+disjoint (empty), an operand that is already empty, an operand with `max < min` (empty), and a NaN
+or an infinity in any field of either operand (empty). For the overlapping and nested cases, every
+edge of the result is equal, with `==`, to the edge of the operand it came from. A postcard
+round-trip test.
 
 ### Step 1: The field on `InstanceInfo` and `TextRun`; wire bump (`surge-sdk`, modules)
 
@@ -224,60 +349,123 @@ the step lands. Add `clip: None` to every literal listed in §3.6 and to the `Te
 (`shaping.rs`, the fixtures in `proxy.rs`, `wire.rs`, `remote_app.rs` and
 `tests/text_run_round_trip.rs`). The player ignores the field, so nothing is clipped yet.
 
+Before changing anything, record the baseline for Step 6: the frame time `surge-mod-stress` logs on
+the commit before this step, in the staged binary and in dev mode, on the machine that will make
+the later measurement. The baseline is taken here and not before Step 4 because this step already
+adds a byte per sprite to the dev-mode wire.
+
 **Verification:** the existing `InstanceInfo` and `TextRun` round-trip tests and the `CanvasOps`
-round-trip test in `wire.rs` are extended so at least one sprite and one run carry `Some(..)`. The
-headless reload test in `surge-player` still passes at the new wire version.
-`cargo test --workspace` green.
+round-trip test in `wire.rs` are extended so at least one sprite and one run carry `Some(..)`.
+`InstanceInfo` has no `PartialEq`, so its test gains an explicit assertion on `clip`. The headless
+reload tests in `surge-player` still pass at the new wire version. `cargo test --workspace` green,
+apart from those reload tests where they already fail for the Cargo-layout reason recorded in
+`docs/design/done/render-budgets.md`, Step 0. In that case the wire bump is checked by running one
+module in dev mode.
 
 ### Step 2: `draw_text_clipped` (`surge-sdk`, no GPU)
 
-Add `draw_text_clipped` to `TextCanvasExt`. `draw_text` and the new method share one private
-function that takes `Option<ClipRect>`.
+Add `draw_text_clipped` to `TextCanvasExt`. `draw_text` and the new method share one private free
+function in `shaping.rs` that takes `Option<ClipRect>` and builds the `TextRun`. It is a free
+function because a trait cannot have a private method.
 
 **Verification:** a test in `surge-sdk/tests/shaping.rs` that `draw_text` emits a run with
 `clip: None` and `draw_text_clipped` emits the same glyphs with the given rectangle.
 
 ### Step 3: Pure clip helpers (`surge-core`, no GPU)
 
-Add to `render_common.rs`: `clip_bounds(Option<ClipRect>) -> Vector4<f32>` (§3.3) and the cull test
-of §3.5, taking a quad's position and scale and the four bounds. Nothing calls them yet.
+Add to `render_common.rs`: `clip_bounds(Option<ClipRect>) -> Vector4<f32>` and
+`clip_bounds_to_window`, which takes the bounds, the letterbox rectangle and the design size
+(§3.3), and the cull test of §3.5, taking a quad's position and scale and the four design-pixel
+bounds. Nothing calls them yet. `render_common` is a private module, so all three carry
+`#[allow(dead_code)]` until Step 4 removes it.
 
-**Verification:** in `render_common_tests.rs`: `None` gives the largest finite rectangle; a normal
-rectangle gives `(origin, origin + extent)`; a NaN or an infinity in any component gives an empty
-rectangle; a zero or negative extent stays empty. For the cull test: a quad inside, straddling an
-edge, touching an edge from outside, fully outside on each of the four sides, and a quad with
-negative scale.
+**Verification:** in `render_common_tests.rs`.
+
+- `clip_bounds`: `None` gives the largest finite rectangle; a normal rectangle gives `(min, max)`;
+  a NaN or an infinity in any field gives the canonical empty value; so does `max <= min` on either
+  axis.
+- `clip_bounds_to_window`: the identity when the letterbox is the design size at the origin. For
+  the 500x800 design on a 1920x1080 target that the `letterbox` tests already use (675x1080 at
+  x = 622), `(0, 0)` maps to `(622, 0)` and `(500, 800)` to `(1297, 1080)`, and a mapped point
+  goes back through `window_to_design` to where it started. On the same target the design
+  coordinate `x = 10` maps to exactly `635.5`, a pixel centre. A bound of `f32::MAX` or
+  `f32::MIN` stays finite under a scale above one. The canonical empty value stays empty.
+- The cull test: a quad inside, straddling an edge, touching an edge from outside (rejected),
+  fully outside on each of the four sides, a quad with negative scale on each side of an edge, the
+  bounds of `None` (never rejected), and the canonical empty value (always rejected, including for
+  a quad that contains the point `(0, 0)`).
 
 ### Step 4: Sprite pipeline (`surge-core`)
 
-Add `clip` to the sprite `InstanceRecord` and to `sprite.vert`, pass `design_pos` and `clip` to
-`sprite.frag`, and add the discard. `add_instance` fills the field through `clip_bounds` and skips
-an instance the cull test rejects.
+Add `clip` to the sprite `InstanceRecord` and to `sprite.vert`, pass it flat to `sprite.frag`, and
+add the discard after the texture sample (§3.4). `SpriteDatabase::new` computes the letterbox
+rectangle once and stores it, and `draw` sets the viewport and the scissor from the stored value
+(§3.3). `add_instance` gets the design-pixel bounds from `clip_bounds`, skips an instance the cull
+test rejects, before the budget check (§3.5), and fills the field with the bounds mapped by
+`clip_bounds_to_window`, or with the unmapped bounds when there is no clip.
 
 **Verification:** `gpu_struct_layout_matches_glsl` is updated to 128 bytes and gains
-`offset_of!` assertions for every field, so a field in the wrong position fails the test and not
-only a wrong total size. The build compiles the GLSL (`build.rs` fails hard otherwise). Manual,
-with `--features validation_layers`: the checked-in modules render as before, with no validation
-message.
+`offset_of!` assertions for every field, so a field in the wrong position on the Rust side fails
+the test and not only a wrong total size. The build compiles the GLSL (`build.rs` fails hard
+otherwise). Manual, with `--features validation_layers`: the checked-in modules render as before,
+with no validation message, in a window and with `windowed = false`. The fullscreen run is what
+shows that `draw` still letterboxes correctly from the stored rectangle.
 
 ### Step 5: Font pipeline (`surge-core`)
 
-The same change for the font `InstanceRecord`, `font.vert` and `font.frag`. `add_text_run` computes
-the bounds once per run and applies the cull test per glyph after the cache lookup.
+The same change for the font `InstanceRecord`, `font.vert`, `font.frag`, `FontDatabase::new` and
+`draw`. `add_text_run` computes the design-pixel bounds and the window-pixel bounds once per run
+and applies the cull test per glyph. The test goes immediately before
+`emit_glyph_instance`, after a new glyph's upload has been staged, for the reason given in §3.5.
+It must not be placed next to the `draws_nothing()` check that follows the cache lookup.
+`glyph_quad` is called inside `emit_glyph_instance` today. The call moves up into the loop of
+`add_text_run`, so the cull test has the quad, and `emit_glyph_instance` takes the quad and the
+window-pixel bounds as arguments.
 
 **Verification:** the font `gpu_struct_layout_matches_glsl` is updated to 112 bytes with
-`offset_of!` assertions. Manual, with validation layers: `surge-mod-text` renders as before.
+`offset_of!` assertions. Manual, with validation layers: `surge-mod-text` and `surge-mod-2048`
+render as before, in a window and with `windowed = false`. The order of staging and culling has no
+automated test, because `add_text_run` needs a device; Step 6 checks it at the window.
 
 ### Step 6: Demonstration, measurement, docs
 
 Show both paths on screen in a checked-in module (which one is §6.2): a column of text lines that
 scrolls behind a fixed clip rectangle, so glyphs are visibly cut mid-height at the top and bottom
-edges, and a sprite larger than its clip rectangle. Run at a window size that is not the design
-resolution, so the cut is seen under a fractional letterbox scale.
+edges, and a sprite larger than its clip rectangle. The text must hold lines that start outside
+the rectangle and scroll into it, with glyphs that nothing has drawn before at that size, in that
+frame or in an earlier one, so that a glyph is first looked up while it is culled (§3.5). The glyph
+cache lives until the swapchain is rebuilt, so a glyph that was visible once no longer tests this.
 
-Record in this step's Resolution: that the cut edge is straight and stable while scrolling, that
-nothing bleeds outside the rectangle, and the frame time of one module before and after Steps 4
-and 5 with vsync off. Document the `clip` field where `InstanceInfo` and `draw_text` are described.
+The demonstration also draws a frame of sprites around the text rectangle, at the same design
+coordinates as the rectangle, so that a clip that is offset or scaled wrongly shows as a cut that
+does not line up with the frame.
+
+Run it twice. Once windowed, where the window is the design resolution, with the clip edges on
+half-pixel design coordinates, so pixel centres lie exactly on the edges and the half-open rule
+decides them. Once with `windowed = false` on a monitor whose resolution is not a multiple of the
+design resolution and whose aspect ratio differs from the design's, so the cut is seen under a
+fractional letterbox scale and a letterbox offset. The window cannot be resized, so borderless
+fullscreen is the only way to get a scale other than one. The windowed run cannot show a mistake in
+the mapping of §3.3, because there the mapping is the identity.
+
+Record in this step's Resolution:
+
+- That nothing bleeds outside the rectangle, and that glyphs scrolling into it are drawn correctly
+  the first time they become visible.
+- That the cut edge is one straight line across neighbouring glyphs and stays put while the text
+  scrolls, in both runs. The test is exact (§3.4), so a ragged or moving edge is a bug and not a
+  known limit.
+- That in the fullscreen run the cut lines up with the frame of sprites to within one pixel (§3.4
+  explains the one pixel).
+- The frame time `surge-mod-stress` logs after Steps 4 and 5, next to the baseline taken in Step 1,
+  in the staged binary and in dev mode, with the sprite count and the hardware. It measures the
+  sprite path with no clip set, which is the cost every existing module pays: the larger record,
+  the cull comparison, the varying and the test, and in dev mode the extra byte per sprite on the
+  wire. It does not
+  measure the early depth cost (§3.7).
+
+The rustdoc of `InstanceInfo::clip`, `TextRun::clip` and `draw_text_clipped` points to `ClipRect`.
+The README has no section on the drawing API, so nothing is added there.
 
 **Verification:** the observations above, by a human at the window. `cargo test --workspace` green.
 
@@ -286,14 +474,56 @@ and 5 with vsync off. Document the `clip` field where `InstanceInfo` and `draw_t
 - **The part that matters most is the part no test covers.** Every automated test here checks a
   CPU helper or a struct layout. Whether the shader discards the right pixels is verified by
   looking at a window in Step 6. The engine has no frame capture and no GPU test, so a regression
-  in the shader comparison would pass CI. The `offset_of!` assertions narrow the most likely
-  mistake, a record that disagrees with the GLSL, and nothing more.
+  in the shader comparison would pass CI. The `offset_of!` assertions pin the Rust record to
+  offsets copied by hand from the GLSL. They catch a field moved on the Rust side. They do not
+  catch `clip` and `subtexture_data`, two fields of the same type, swapped in the GLSL alone,
+  because nothing reads the shader's layout back.
+- **The player now computes the viewport transform twice.** The GPU maps design pixels to window
+  pixels through the projection and the viewport, and `clip_bounds_to_window` repeats that mapping
+  on the CPU. The two must agree, and nothing but the stored letterbox rectangle ties them
+  together. A mistake in the CPU copy is invisible in a window, where the mapping is the identity,
+  and shows only in fullscreen with a letterbox. The unit tests of Step 3 pin the function to
+  `letterbox` and `window_to_design`. That the shader then uses it correctly is checked by eye in
+  Step 6.
+- **A clip edge and a quad edge can differ by a pixel.** Clip rectangles agree with each other
+  exactly. A clip edge and the edge of a quad at the same design coordinate do not have to, where
+  that edge falls on a pixel centre (§3.4). A sprite clipped to its own bounds can lose a row or a
+  column there. Whole-pixel coordinates at the design resolution are safe. Under a fractional
+  letterbox scale no coordinate is.
+- **The stored letterbox depends on a rule kept elsewhere.** It is valid only because the player
+  rebuilds the databases with the swapchain. A change that kept a database across a swapchain
+  rebuild would leave the viewport and every clip rectangle at the old size, where `draw` today
+  would have followed the new one.
+- **`ClipRect` and `SubTextureInfo` have different shapes.** The SDK now has one rectangle type
+  with `origin` and `extent` and one with `min` and `max`. A module that holds a panel as a
+  position and a size writes `max: position + size` at every use.
+- **The glyph cull has a trap that only review catches.** Placed one statement too early in
+  `add_text_run`, it leaves atlas cells reserved and never written, and the result shows only when
+  text scrolls into view (§3.5). No automated test covers it.
+- **The text pipeline's cost is not measured, and neither is the early depth cost.**
+  `surge-mod-stress` fills the sprite budget and has no text. The discard and the varying in
+  `font.frag` are assumed cheap on the strength of the sprite measurement. The module also draws a
+  single layer with no overlap, so what the `discard` takes away from the early depth test is not
+  measured for either pipeline (§3.7). A scene with many opaque layers is where it would show.
+- **Culled glyphs still fill the atlas.** A long clipped text rasterizes every glyph it contains,
+  visible or not, into one fixed page with no eviction. A module that leans on the clip rectangle
+  instead of trimming its text can overflow the atlas with glyphs nobody has seen.
 - **Every instance pays for a feature most do not use.** 16 bytes on each record, clipped or not.
   A table of rectangles indexed by a `uint` would keep the sprite record at 112 bytes, since the
-  index fits in its existing tail padding. It was not chosen: it needs a second buffer, a second
-  address in the push constants and deduplication of rectangles on the CPU, to save 16 bytes on a
-  record that is rewritten every frame anyway. If instance counts reach the point where the buffer
-  write shows in a profile, this is the first thing to revisit.
+  index fits in its existing tail padding. The font record has no tail padding, so there the index
+  would grow the record to the same 112 bytes and save nothing. It was not chosen: it needs a
+  second buffer, a second address in the push constants and deduplication of rectangles on the
+  CPU, to save 16 bytes on one of the two records, which is rewritten every frame anyway. If
+  instance counts reach the point where the buffer write shows in a profile, this is the first
+  thing to revisit.
+- **`gl_ClipDistance` was not weighed.** §3.0 compares the fragment test with a scissor and with
+  clamping the quad. It leaves out user clip distances: four `gl_ClipDistance` outputs of the
+  vertex shader make the rasterizer cut the quad, with no `discard`, so the fragment shader keeps
+  its early depth write and has no constraint on where it samples. It needs the optional
+  `shaderClipDistance` device feature, which the player does not enable today. The precision of its
+  edge is left to the implementation, so it cannot give the exact agreement between instances that
+  the `gl_FragCoord` test gives (§3.4). It is recorded here as a gap in the comparison, not as a
+  recommendation.
 - **The edge is hard.** A clip edge that moves at a sub-pixel speed steps from pixel to pixel. For
   a scroll area with an opaque frame that is invisible. For a clip used as a reveal effect over a
   gradient it is not.
@@ -305,7 +535,8 @@ and 5 with vsync off. Document the `clip` field where `InstanceInfo` and `draw_t
   call sites alone, which is a weak reason.
 - **Culling helps the budget and little else.** The module still builds, and in dev mode still
   sends, everything it submits. A module with a very long list should cut it down itself before
-  submitting; the clip rectangle is for the partial rows at the edges.
+  submitting; the clip rectangle is for the partial rows at the edges. The dropped-glyph count in
+  the budget warning can also include glyphs the clip would have culled (§3.5).
 - **One rectangle only.** Nested regions are intersected by the module. That is simple and it means
   every module with nested scrolling writes the same small stack.
 - **It does not make translucent panels over text work.** Text is still drawn after all sprites and
@@ -314,7 +545,9 @@ and 5 with vsync off. Document the `clip` field where `InstanceInfo` and `draw_t
 
 ## 6. Open decisions
 
-Proposed defaults that the author has not confirmed.
+Proposed defaults that the author has not confirmed. Items 4 and 6 are the exception: the author
+settled them, they are rows 3 and 4 of §3.0, and they stay here, under their old numbers, with the
+alternative that was rejected.
 
 1. **Text API.** Proposed: add `draw_text_clipped`, keep `draw_text` unchanged. Alternative: give
    `draw_text` a sixth argument, `clip: Option<ClipRect>`, and update its seven call sites.
@@ -323,8 +556,14 @@ Proposed defaults that the author has not confirmed.
    and stop being a text-only module.
 3. **A `Default` or builder for `InstanceInfo`.** Proposed: not in this plan. Alternative: add it
    in Step 1, so this is the last field that breaks every literal.
-4. **Field shape of `ClipRect`.** Proposed: `origin` and `extent`, matching `SubTextureInfo`.
-   Alternative: `min` and `max`, which is what the shader consumes and what `intersect` computes
-   internally.
+4. **Field shape of `ClipRect`.** Settled: `min` and `max` (§3.0, row 3). Rejected: `origin` and
+   `extent`, matching `SubTextureInfo`. With them the far edge is rebuilt as `origin + extent`
+   after every `intersect`, so an item clipped by `outer` and one clipped by
+   `outer.intersect(&inner)` are not guaranteed the same edge.
 5. **Non-finite clip values.** Proposed: treat as an empty rectangle, so the item is hidden.
    Alternative: treat as no clip and log a warning.
+6. **What the fragment test compares.** Settled: `gl_FragCoord.xy` against the rectangle in window
+   pixels (§3.0, row 4). Rejected: an interpolated design-space position against the rectangle in
+   design pixels. It needs no mapping on the CPU and no stored letterbox, but each instance
+   interpolates the position on its own, so a pixel centre on a clip edge can go either way per
+   instance.
