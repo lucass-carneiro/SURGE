@@ -324,6 +324,7 @@ pub trait TextCanvasExt: SpriteCanvas {
             color,
             z,
             glyphs,
+            clip: None,
         };
         self.add_text_run(&run);
     }

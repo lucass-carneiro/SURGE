@@ -1,8 +1,8 @@
 //! Mirrors `InstanceInfo`'s round-trip test (sprite.rs) for the text wire types: a `TextRun`
 //! survives a `postcard` encode/decode unchanged.
 
-use surge_sdk::nalgebra::Vector4;
-use surge_sdk::{PositionedGlyph, TextRun};
+use surge_sdk::nalgebra::{Vector2, Vector4};
+use surge_sdk::{ClipRect, PositionedGlyph, TextRun};
 
 #[test]
 fn text_run_round_trips_through_postcard() {
@@ -23,6 +23,10 @@ fn text_run_round_trips_through_postcard() {
                 y: 12.0,
             },
         ],
+        clip: Some(ClipRect {
+            min: Vector2::new(-10.5, 20.0),
+            max: Vector2::new(300.25, 400.0),
+        }),
     };
 
     let bytes = postcard::to_stdvec(&original).unwrap();

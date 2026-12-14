@@ -62,6 +62,7 @@ fn add_board_sprite(spdb: &mut dyn SpriteCanvas, bg: &BoardGeometry, tint: Vec4<
         texture_id: 0,
         color_multiplier: tint,
         subtexture_info: None,
+        clip: None,
     };
 
     spdb.add_instance(&board_ii);

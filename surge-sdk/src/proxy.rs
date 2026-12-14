@@ -107,6 +107,7 @@ mod tests {
             texture_id,
             color_multiplier: nalgebra::Vector4::new(1.0, 1.0, 1.0, 1.0),
             subtexture_info: None,
+            clip: None,
         }
     }
 
@@ -121,6 +122,7 @@ mod tests {
                 x: 0.0,
                 y: 0.0,
             }],
+            clip: None,
         }
     }
 

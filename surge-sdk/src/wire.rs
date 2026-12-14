@@ -11,7 +11,7 @@ use crate::{
 
 /// Version of the player <-> module wire protocol. The module sends it in `Response::Handshake`
 /// and the player compares against this same constant, so bumping it in one place is enough.
-pub const WIRE_VERSION: u16 = 4;
+pub const WIRE_VERSION: u16 = 5;
 
 /// Largest frame `read_message` will accept. A corrupt or hostile length prefix must not turn
 /// into a multi-gigabyte allocation.
@@ -152,6 +152,7 @@ mod tests {
                     .origin(nalgebra::Vector2::new(16, 32))
                     .extent(nalgebra::Vector2::new(8, 8)),
             ),
+            clip: None,
         }
     }
 
@@ -173,7 +174,15 @@ mod tests {
                     y: 12.0,
                 },
             ],
+            clip: None,
         }
+    }
+
+    fn clip() -> Option<crate::ClipRect> {
+        Some(crate::ClipRect {
+            min: nalgebra::Vector2::new(-10.5, 20.0),
+            max: nalgebra::Vector2::new(300.25, 400.0),
+        })
     }
 
     fn key_event() -> KeyEvent {
@@ -238,9 +247,21 @@ mod tests {
             },
             Response::CanvasOps(CanvasOps {
                 texture_uploads: vec!["a/b.png".to_string(), "c.png".to_string()],
-                instances: vec![instance(0), instance(1)],
+                instances: vec![
+                    instance(0),
+                    InstanceInfo {
+                        clip: clip(),
+                        ..instance(1)
+                    },
+                ],
                 font_loads: vec!["fonts/Inter.ttf".to_string(), "fonts/Noto.ttf".to_string()],
-                text_runs: vec![text_run(0), text_run(1)],
+                text_runs: vec![
+                    text_run(0),
+                    TextRun {
+                        clip: clip(),
+                        ..text_run(1)
+                    },
+                ],
             }),
             Response::CanvasOps(CanvasOps::default()),
             Response::ShutdownAck,

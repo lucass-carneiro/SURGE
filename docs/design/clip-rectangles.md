@@ -342,7 +342,7 @@ or an infinity in any field of either operand (empty). For the overlapping and n
 edge of the result is equal, with `==`, to the edge of the operand it came from. A postcard
 round-trip test.
 
-### Step 1: The field on `InstanceInfo` and `TextRun`; wire bump (`surge-sdk`, modules)
+### Step 1: **[DONE]** The field on `InstanceInfo` and `TextRun`; wire bump (`surge-sdk`, modules)
 
 Add `clip: Option<ClipRect>` to both structs. Bump `WIRE_VERSION` by one from its value at the time
 the step lands. Add `clip: None` to every literal listed in §3.6 and to the `TextRun` literals
@@ -361,6 +361,37 @@ reload tests in `surge-player` still pass at the new wire version. `cargo test -
 apart from those reload tests where they already fail for the Cargo-layout reason recorded in
 `docs/design/done/render-budgets.md`, Step 0. In that case the wire bump is checked by running one
 module in dev mode.
+
+**Resolution:** `InstanceInfo` and `TextRun` gained `clip: Option<ClipRect>` as their last field,
+with a rustdoc line that points to `ClipRect`. `WIRE_VERSION` went from 4 to 5. `clip: None` was
+added to every literal named in the step: the six module literals, the `draw_text` literal in
+`shaping.rs` and the fixtures in `dev.rs`, `proxy.rs`, `wire.rs` and `remote_app.rs`. The
+`InstanceInfo` round-trip test in `sprite.rs` and `tests/text_run_round_trip.rs` now carry
+`Some(..)`. The first gained an explicit `assert_eq!` on `clip`, and the second compares the whole
+run with `PartialEq`. The `CanvasOps` round-trip in `wire.rs` sets a clip on the second sprite and
+the second run and leaves the first of each at `None`, so both encodings are covered. There were
+no deviations from the plan.
+
+`cargo test --workspace --no-fail-fast` passes in full, including both `remote_app.rs` tests.
+`reload_recovers_from_a_crashed_module` builds `surge-mod-default` and handshakes at wire version
+5, so the Cargo-layout failure that Step 0 of `render-budgets.md` records did not occur here and
+the dev-mode fallback check was not needed. `cargo clippy --workspace --all-targets` reports no
+warnings.
+
+Baseline for Step 6, taken on `88c403a` (the commit before this step) in a separate worktree:
+`surge-mod-stress`, 50,000 sprites, 800 x 600 windowed, vsync and FPS cap off, release builds.
+Each run lasted 45 s, which is 21 windows of 2 s after the discarded startup window. Hardware:
+Intel Core i9-14900HX, NVIDIA GeForce RTX 4090 Laptop GPU, driver 620.85.02.
+
+| Build | fps | Mean | Worst (range over windows) |
+|-------|-----|------|----------------------------|
+| Staged release binary | 877–903 | 1.11–1.14 ms | 1.20–15.78 ms |
+| Dev mode, release player and module, after warm-up | 147–153 | 6.55–6.84 ms | 7.29–10.87 ms |
+
+Dev mode warms up over its first five windows (3.58, 4.49, 4.48, 5.98, 6.59 ms), and two separate
+runs showed the same curve. Its row covers only the 16 windows after that. The staged binary has no
+warm-up. Step 6 should use the same run length and also leave out the first ten seconds in dev
+mode. Otherwise the early windows make dev mode look up to twice as fast as it settles.
 
 ### Step 2: `draw_text_clipped` (`surge-sdk`, no GPU)
 

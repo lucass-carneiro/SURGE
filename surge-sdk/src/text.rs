@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::clip::ClipRect;
+
 /// One glyph placed on the baseline by the shaper, in design-resolution pixels (y-down).
 ///
 /// `x`/`y` are the pen position on the baseline; the player adds the rasterization bearing (known
@@ -20,4 +22,7 @@ pub struct TextRun {
     pub color: nalgebra::Vector4<f32>,
     pub z: f32,
     pub glyphs: Vec<PositionedGlyph>,
+    /// Nothing of the run is drawn outside this rectangle. `None` draws it unclipped. See
+    /// [`ClipRect`] for the coordinate space and the half-open rule.
+    pub clip: Option<ClipRect>,
 }

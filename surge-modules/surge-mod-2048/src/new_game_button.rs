@@ -72,6 +72,7 @@ impl NewGameButton {
                 origin: Vec2::new(half * SIZE.x, 0),
                 extent: SIZE,
             }),
+            clip: None,
         }
     }
 }

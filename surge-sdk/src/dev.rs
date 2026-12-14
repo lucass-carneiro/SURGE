@@ -211,6 +211,7 @@ mod tests {
                 texture_id: 0,
                 color_multiplier: nalgebra::Vector4::new(1.0, 1.0, 1.0, 1.0),
                 subtexture_info: None,
+                clip: None,
             });
             self.log.push(format!("update dt={dt}"));
         }

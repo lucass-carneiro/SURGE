@@ -70,6 +70,7 @@ impl Piece {
             texture_id: self.value,
             color_multiplier: Vec4::from_element(1.0),
             subtexture_info: None,
+            clip: None,
         }
     }
 

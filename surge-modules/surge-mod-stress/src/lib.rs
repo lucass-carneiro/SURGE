@@ -59,6 +59,7 @@ impl SurgeApp for AppStress {
             texture_id: 0,
             color_multiplier: Vector4::from_element(1.0),
             subtexture_info: None,
+            clip: None,
         };
         for i in 0..count {
             instance.position = Vector2::new(

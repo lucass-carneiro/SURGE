@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::clip::ClipRect;
+
 /// Database blending mode
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 pub enum BlendingMode {
@@ -68,6 +70,9 @@ pub struct InstanceInfo {
     pub texture_id: usize,
     pub color_multiplier: nalgebra::Vector4<f32>,
     pub subtexture_info: Option<SubTextureInfo>,
+    /// Nothing of the instance is drawn outside this rectangle. `None` draws it unclipped. See
+    /// [`ClipRect`] for the coordinate space and the half-open rule.
+    pub clip: Option<ClipRect>,
 }
 
 #[cfg(test)]
@@ -87,6 +92,10 @@ mod tests {
                     .origin(nalgebra::Vector2::new(16, 32))
                     .extent(nalgebra::Vector2::new(8, 8)),
             ),
+            clip: Some(ClipRect {
+                min: nalgebra::Vector2::new(-10.5, 20.0),
+                max: nalgebra::Vector2::new(300.25, 400.0),
+            }),
         };
 
         let bytes = postcard::to_stdvec(&original).unwrap();
@@ -103,5 +112,6 @@ mod tests {
         );
         assert_eq!(sub.origin, orig_sub.origin);
         assert_eq!(sub.extent, orig_sub.extent);
+        assert_eq!(decoded.clip, original.clip);
     }
 }

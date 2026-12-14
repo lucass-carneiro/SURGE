@@ -564,6 +564,7 @@ mod tests {
                     y: 0.0,
                 },
             ],
+            clip: None,
         });
         let ops = proxy.take_ops();
 

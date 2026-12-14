@@ -56,6 +56,7 @@ impl SurgeApp for AppDefault {
             texture_id: 0,
             color_multiplier: Vector4::from_element(1.0),
             subtexture_info: None,
+            clip: None,
         };
         spdb.add_instance(&aii);
 
@@ -101,6 +102,7 @@ impl SurgeApp for AppDefault {
             texture_id: 1,
             color_multiplier: Vector4::from_element(1.0),
             subtexture_info: Some(frame_subtexture),
+            clip: None,
         };
         spdb.add_instance(&anim_ii);
 
