@@ -413,7 +413,7 @@ once the clipped run's `clip` is set to `None`. There were no deviations from th
 `cargo test --workspace --no-fail-fast` passes and `cargo clippy --workspace --all-targets` reports
 no warnings.
 
-### Step 3: Pure clip helpers (`surge-core`, no GPU)
+### Step 3: **[DONE]** Pure clip helpers (`surge-core`, no GPU)
 
 Add to `render_common.rs`: `clip_bounds(Option<ClipRect>) -> Vector4<f32>` and
 `clip_bounds_to_window`, which takes the bounds, the letterbox rectangle and the design size
@@ -436,6 +436,38 @@ bounds. Nothing calls them yet. `render_common` is a private module, so all thre
   fully outside on each of the four sides, a quad with negative scale on each side of an edge, the
   bounds of `None` (never rejected), and the canonical empty value (always rejected, including for
   a quad that contains the point `(0, 0)`).
+
+**Resolution:** `render_common.rs` gained three `pub(crate)` functions, each with
+`#[allow(dead_code)]`. `clip_bounds(Option<ClipRect>) -> Vector4<f32>` returns the bounds of §3.3.
+`clip_bounds_to_window(bounds, letterbox, design_w, design_h)` takes the letterbox as the
+`(x, y, width, height)` tuple that `letterbox` already returns, so Step 4 can store that value as
+it is. It forms each product before the division and clamps the result to `f32::MIN ..= f32::MAX`.
+The cull test is `quad_outside_clip(position, scale, bounds) -> bool`, which takes the
+`(position, scale)` pair that both a sprite and `glyph_quad` provide.
+
+There was one deviation. The cull test rejects any empty bounds (`max <= min` on either axis, or a
+NaN), not only the exact value `(0, 0, 0, 0)`. For every value `clip_bounds` can return, the two
+rules give the same answer. The general one does not depend on comparing floats for equality.
+
+One edge case is documented in the rustdoc and not in §3.5. With the bounds of `None`, a quad is
+rejected if it lies wholly at or beyond `f32::MIN` or `f32::MAX` (for example a position of
+`f32::MAX` with a positive scale). Such a quad can never be on screen, so "never rejected" holds for
+every quad that could be drawn.
+
+The 17 new tests in `render_common_tests.rs` cover every case the step lists. The round-trip test
+calls `sprite_database::window_to_design` and first asserts that `letterbox` gives the
+`(622, 0, 675, 1080)` the other tests use, so the two functions are tied to the same rectangle. It
+checks a point on a whole pixel, one on a quarter pixel and the two corners.
+
+The identity case is exact only where the product is exact. For whole and half design pixels the
+result equals the input with `==`, and those include every pixel centre. For other coordinates,
+such as `799.999`, `x * 800 / 800` rounds the product and the result can be one ulp off. The test
+checks those to within one ulp. The error can change a pixel only for an edge that already lies
+within one ulp of a pixel centre without being on it, which no coordinate a module would choose
+does in practice. It does mean that the
+"identity" of Step 3's verification and of §5 holds bit for bit only on whole and half pixels. `cargo test --workspace --no-fail-fast`
+passes, `cargo clippy --workspace --all-targets` reports no warnings, and the two changed files are
+formatted with rustfmt.
 
 ### Step 4: Sprite pipeline (`surge-core`)
 
