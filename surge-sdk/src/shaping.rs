@@ -11,6 +11,7 @@ use harfrust::{Buffer, Font as HarfRustFont, ShapeOptions, ShaperFont};
 use nalgebra::{Vector2, Vector4};
 
 use crate::canvas::{CanvasError, SpriteCanvas};
+use crate::clip::ClipRect;
 use crate::text::{PositionedGlyph, TextRun};
 
 /// Vertical line metrics at one pixel size, in design pixels (y-down).
@@ -302,35 +303,69 @@ pub trait TextCanvasExt: SpriteCanvas {
         color: Vector4<f32>,
         z: f32,
     ) {
-        let (ox, oy) = anchor_offset(
-            anchor,
-            shaped.width,
-            shaped.metrics.ascent,
-            shaped.metrics.descent,
-        );
-        let glyphs = shaped
-            .glyphs
-            .iter()
-            .map(|g| PositionedGlyph {
-                glyph_id: g.glyph_id,
-                x: origin.x + ox + g.x,
-                y: origin.y + oy + g.y,
-            })
-            .collect();
+        self.add_text_run(&build_text_run(shaped, origin, anchor, color, z, None));
+    }
 
-        let run = TextRun {
-            font_id: shaped.font_id,
-            px_size: shaped.px_size,
+    /// Like [`draw_text`](Self::draw_text), but nothing of the run is drawn outside `clip`. See
+    /// [`ClipRect`] for the coordinate space, the half-open rule and what an empty rectangle does.
+    fn draw_text_clipped(
+        &mut self,
+        shaped: &ShapedText,
+        origin: Vector2<f32>,
+        anchor: TextAnchor,
+        color: Vector4<f32>,
+        z: f32,
+        clip: ClipRect,
+    ) {
+        self.add_text_run(&build_text_run(
+            shaped,
+            origin,
+            anchor,
             color,
             z,
-            glyphs,
-            clip: None,
-        };
-        self.add_text_run(&run);
+            Some(clip),
+        ));
     }
 }
 
 impl<T: SpriteCanvas + ?Sized> TextCanvasExt for T {}
+
+/// Places `shaped` so `origin` sits where `anchor` names and builds the [`TextRun`] that
+/// [`TextCanvasExt::draw_text`] and [`TextCanvasExt::draw_text_clipped`] emit. A free function
+/// because a trait cannot have a private method.
+fn build_text_run(
+    shaped: &ShapedText,
+    origin: Vector2<f32>,
+    anchor: TextAnchor,
+    color: Vector4<f32>,
+    z: f32,
+    clip: Option<ClipRect>,
+) -> TextRun {
+    let (ox, oy) = anchor_offset(
+        anchor,
+        shaped.width,
+        shaped.metrics.ascent,
+        shaped.metrics.descent,
+    );
+    let glyphs = shaped
+        .glyphs
+        .iter()
+        .map(|g| PositionedGlyph {
+            glyph_id: g.glyph_id,
+            x: origin.x + ox + g.x,
+            y: origin.y + oy + g.y,
+        })
+        .collect();
+
+    TextRun {
+        font_id: shaped.font_id,
+        px_size: shaped.px_size,
+        color,
+        z,
+        glyphs,
+        clip,
+    }
+}
 
 /// Font-design-units to pixels: `px_size / units_per_em`. Exposed for tests.
 #[doc(hidden)]

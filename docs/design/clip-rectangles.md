@@ -393,7 +393,7 @@ runs showed the same curve. Its row covers only the 16 windows after that. The s
 warm-up. Step 6 should use the same run length and also leave out the first ten seconds in dev
 mode. Otherwise the early windows make dev mode look up to twice as fast as it settles.
 
-### Step 2: `draw_text_clipped` (`surge-sdk`, no GPU)
+### Step 2: **[DONE]** `draw_text_clipped` (`surge-sdk`, no GPU)
 
 Add `draw_text_clipped` to `TextCanvasExt`. `draw_text` and the new method share one private free
 function in `shaping.rs` that takes `Option<ClipRect>` and builds the `TextRun`. It is a free
@@ -401,6 +401,17 @@ function because a trait cannot have a private method.
 
 **Verification:** a test in `surge-sdk/tests/shaping.rs` that `draw_text` emits a run with
 `clip: None` and `draw_text_clipped` emits the same glyphs with the given rectangle.
+
+**Resolution:** `TextCanvasExt` gained `draw_text_clipped`, which takes the five arguments of
+`draw_text` and then `clip: ClipRect`. Both methods call the private free function
+`build_text_run` in `shaping.rs`. It holds the anchor and glyph placement that used to be inline
+in `draw_text` and takes `Option<ClipRect>`. The method's rustdoc points to `ClipRect`. `draw_text`
+keeps its signature, so no call site changed. The new test
+`draw_text_clipped_emits_the_same_run_with_the_given_clip` draws the same shaped text once with
+each method. It checks `clip` on both runs, and it checks that the runs are equal with `PartialEq`
+once the clipped run's `clip` is set to `None`. There were no deviations from the plan.
+`cargo test --workspace --no-fail-fast` passes and `cargo clippy --workspace --all-targets` reports
+no warnings.
 
 ### Step 3: Pure clip helpers (`surge-core`, no GPU)
 

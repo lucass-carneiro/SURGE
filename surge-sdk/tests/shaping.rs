@@ -2,8 +2,8 @@
 //! width of a known string, and anchor-offset resolution. All pure / GPU-free, over the public API.
 
 use surge_sdk::{
-    BlendingMode, CanvasProxy, CreateInfo, Font, SpriteCanvas, TextAnchor, TextCanvasExt,
-    TextureFilteringLevel, TextureFilteringMode, anchor_offset, px_per_unit,
+    BlendingMode, CanvasProxy, ClipRect, CreateInfo, Font, SpriteCanvas, TextAnchor, TextCanvasExt,
+    TextRun, TextureFilteringLevel, TextureFilteringMode, anchor_offset, px_per_unit,
     select_vertical_metrics,
 };
 
@@ -192,6 +192,42 @@ fn draw_text_emits_a_run_anchored_at_the_origin() {
     // Glyph spacing is preserved end to end.
     let last = *run.glyphs.last().unwrap();
     assert!((last.x - g0.x - (shaped.glyphs().last().unwrap().x - first_local_x)).abs() < 1e-3);
+}
+
+#[test]
+fn draw_text_clipped_emits_the_same_run_with_the_given_clip() {
+    use surge_sdk::nalgebra::{Vector2, Vector4};
+
+    let font = load_font();
+    let shaped = font.shape("Hello", 32.0);
+    let origin = Vector2::new(400.0, 300.0);
+    let color = Vector4::new(0.25, 0.5, 0.75, 1.0);
+    let clip = ClipRect {
+        min: Vector2::new(350.5, 280.0),
+        max: Vector2::new(420.0, 310.5),
+    };
+
+    let mut proxy = CanvasProxy::new(create_info());
+    proxy.draw_text(&shaped, origin, TextAnchor::Center, color, 0.5);
+    proxy.draw_text_clipped(&shaped, origin, TextAnchor::Center, color, 0.5, clip);
+
+    let ops = proxy.take_ops();
+    assert_eq!(ops.text_runs.len(), 2);
+    let (plain, clipped) = (&ops.text_runs[0], &ops.text_runs[1]);
+    assert_eq!(plain.clip, None, "draw_text never clips");
+    assert_eq!(
+        clipped.clip,
+        Some(clip),
+        "the rectangle is passed through as given"
+    );
+    // Apart from the clip, the two runs are identical: same font, size, color, z and glyphs.
+    assert_eq!(
+        &TextRun {
+            clip: None,
+            ..clipped.clone()
+        },
+        plain
+    );
 }
 
 // ---- Font::load glue (reads disk, records the load, assigns the id) ----
