@@ -202,6 +202,13 @@ and, in the sprite pipeline, for anisotropic filtering. Sampling before the test
 for a fragment that is then thrown away, and only on quads that straddle a clip edge, because §3.5
 removes the ones wholly outside.
 
+The shaders are compiled for Vulkan 1.3 (SPIR-V 1.6), and for that target glslang emits `discard`
+as `OpDemoteToHelperInvocation`. The device must therefore enable `shaderDemoteToHelperInvocation`,
+a feature every Vulkan 1.3 device supports. Without it the validation layers reject both fragment
+shaders (Step 6, findings). A demoted invocation carries on as a helper, so derivatives stay
+defined for its neighbours. Sampling first is still kept, because it does not depend on how the
+compiler lowers `discard`.
+
 The test is written as "keep if inside" and negated, so that a NaN, if it compares as IEEE says,
 discards the fragment instead of drawing it unclipped. This is a second line of defence and not a
 guarantee: the implementation may assume there are no NaNs (§3.3). The guarantee is that neither
@@ -506,6 +513,10 @@ The manual check at a window, with `--features validation_layers`, windowed and 
 `windowed = false`, has not been run yet. No checked-in module sets a clip, so it checks that
 nothing changed for sprites with no clip and that `draw` letterboxes from the stored rectangle.
 
+*Later finding.* The first manual pass, in Step 6, found that this step's `discard` makes the
+validation layers reject `sprite.frag`, because the device did not enable
+`shaderDemoteToHelperInvocation`. The device now enables it (Step 6, findings).
+
 ### Step 5: **[DONE]** Font pipeline (`surge-core`)
 
 The same change for the font `InstanceRecord`, `font.vert`, `font.frag`, `FontDatabase::new` and
@@ -550,6 +561,9 @@ The manual check at a window, with `--features validation_layers`, windowed and 
 checks that text with no clip renders as before and that `draw` letterboxes from the stored
 rectangle.
 
+*Later finding.* The same validation error as in Step 4, for `font.frag`, and the same fix (Step
+6, findings).
+
 ### Step 6: Demonstration, measurement, docs
 
 Show both paths on screen in a checked-in module (which one is §6.2): a column of text lines that
@@ -592,6 +606,240 @@ The README has no section on the drawing API, so nothing is added there.
 
 **Verification:** the observations above, by a human at the window. `cargo test --workspace` green.
 
+**Resolution (in progress: see "Human checks still required" below):** The demonstration is in
+`surge-mod-text`, the alternative of §6.2, which the author chose because the frame needs sprites
+in the same module as the text. The module gained two assets. `white.png` is an 8x8 solid white
+texture, tinted by `color_multiplier` for the frames. `awesomeface.png` is copied from
+`surge-mod-default`. The existing sample lines are kept, moved up to make room.
+
+- **Text.** Sixteen lines at 26 px, a size no other text in the module uses, scroll up at 20 design
+  pixels per second through the clip rectangle `(40.5, 230.5)` to `(400.5, 530.5)`, and wrap. All
+  sixteen are submitted every frame. The first ten use only lowercase letters and spaces, and
+  start inside the rectangle or just above it. The last six use no lowercase letter and start
+  wholly below it, so each of their glyphs is first looked up while it is culled. Three lines are
+  wider than the rectangle and are also cut at its right edge.
+- **Sprite.** The face, 420 pixels square, moves on a circle of radius 90 around the centre of the
+  clip rectangle `(460.5, 230.5)` to `(760.5, 530.5)`, which is 300 pixels square. It is cut on at
+  least one side on each axis at every moment.
+- **Frames.** Four bars, 4 pixels thick, surround each rectangle with their inner edges at its
+  coordinates. The bars have no clip. Text is drawn in front of them (z 0.5 against 0.25), so text
+  that crossed its clip would show on top of the frame.
+- Every clip edge is on a half-pixel coordinate. Space pauses and resumes the scroll and the drift,
+  so the edge can be inspected on a still frame.
+
+There was one addition to the step: `src/lib_tests.rs` checks the properties the demonstration
+relies on. The tests check that the clip edges are on half pixels and that the two groups of lines
+use disjoint glyphs. They check that the hidden lines start wholly below the rectangle, that the
+column wraps, that the inner edges of each frame equal the clip edges with `==`, and that the face
+is larger than its clip. The README now describes the module's clip demonstration and lists
+`surge-mod-text` among the crates with tests.
+
+A dev-mode run, windowed, showed both paths working on a screenshot. The six hidden lines scrolled
+in and drew correctly, and the text and the face were cut at the frames. The screenshot was scaled
+by the desktop, so it cannot confirm the edges to the pixel.
+
+#### Findings of the first human pass (2026-12-14)
+
+The first pass was run in dev mode with `--features validation_layers`, on Linux under a Wayland
+session.
+
+**Run A, windowed, 800x600.** The five visual checks passed. Nothing showed on or outside either
+frame. The six hidden lines were correct the first time they scrolled in. The cuts were straight
+and steady, and sat against the inner edge of the frames on all sides. The face was cut by all
+four edges in turn. The validation check failed with this message, once per fragment shader:
+
+```
+Vulkan error (Validation): vkCreateShaderModule(): SPIR-V Capability DemoteToHelperInvocation was
+declared, but one of the following requirements must be met
+(VkPhysicalDeviceVulkan13Features::shaderDemoteToHelperInvocation OR
+VkPhysicalDeviceShaderDemoteToHelperInvocationFeaturesEXT::shaderDemoteToHelperInvocation).
+(VUID-VkShaderModuleCreateInfo-pCode-08740)
+```
+
+- *Cause.* `build.rs` compiles the shaders with `--target-env vulkan1.3`, which gives SPIR-V 1.6.
+  For that target glslang emits the GLSL `discard` as `OpDemoteToHelperInvocation`, which needs
+  the `DemoteToHelperInvocation` capability. Compiled for `vulkan1.2` (SPIR-V 1.5), the same
+  shader gives `OpKill` and needs nothing. The device enabled only `dynamicRendering` and
+  `synchronization2` from the Vulkan 1.3 features.
+- *Where it started.* `256ea43` (Step 4), which put the first `discard` in `sprite.frag`. Step 5
+  added the second, in `font.frag`. Neither shader has a `discard` at `e0b5f20`. No automated
+  test creates a shader module, and the stress measurement used release builds without the
+  layers, so nothing caught it before the window.
+- *Fix.* `create_logical_device` now enables `shaderDemoteToHelperInvocation`, and
+  `device_has_required_features` requires it next to the other 1.3 features. Vulkan 1.3 requires
+  every device to support the feature, so the check rejects no device that was accepted before.
+  Demote is also the semantics §3.4 wants: a demoted invocation becomes a helper, so its
+  neighbours keep defined derivatives. The other way out, compiling for `vulkan1.2` so `discard`
+  becomes `OpKill`, would change how every shader is compiled to avoid enabling one feature.
+- *After the fix.* A windowed run of `surge-mod-text` of about 8 seconds, with the validation
+  layer loaded, logged no `Vulkan warning` and no `Vulkan error`. That run was automated and
+  nobody watched the window, so check A.6 below is still to be done by a person.
+
+**Run B, `windowed = false`, monitor 1920x1080 (16:9).** The image was not letterboxed. The scene
+sat at 1:1 in the top-left corner of the screen. With that, the observations of run A held, but
+only at scale 1, so they repeat run A and do not test the mapping. The check that the cut lines up
+with the frame under a fractional scale could not be done. The validation message was the same as
+in run A.
+
+- *This is not a regression from Steps 4 and 5.* Those steps moved the call to `letterbox` from
+  `draw` into `new`. The player builds both databases again every time it rebuilds the swapchain
+  (`surge-player/src/lib.rs`, the `recreate_swapchain` branch of `frame`). So the stored rectangle
+  comes from the same `swapchain_extent()` that `draw` used to read, and it is the same
+  rectangle.
+- *Cause.* A bug that predates this plan, in `create_swapchain` (`image.rs`), and that occurs
+  only under Wayland. A Wayland surface reports `current_extent` as `u32::MAX`, which means "the
+  application chooses". The code then uses the `width` and `height` it is given, and the player
+  passes `config.resolution`, the design resolution, and not the window's size. The fullscreen
+  window is 1920x1080 and the swapchain stays 800x600. `letterbox` of 800x600 into 800x600 is the
+  identity, and the compositor places the 800x600 image in the corner. On X11 and Windows the
+  surface reports its size and the letterbox works. The README's claim that the scene is
+  letterboxed "whatever the real surface size is" does not hold under Wayland.
+- *Outside this plan.* The fix is to give `VulkanContext::new` and `recreate_swapchain` the
+  window's physical inner size and use it as the requested extent. `config.resolution` would then
+  be used only as the design resolution. That is its own change, made separately, and run B does
+  not wait for it. Under XWayland the surface reports its size, so run B can be done there now
+  (see the setup below).
+
+**Run C** had not been started.
+
+#### Human checks still required
+
+These checks need a person at the window. Step 6, and with it the manual checks of Steps 4 and 5,
+is done once every box is ticked and the results are written into this Resolution. Then mark the
+step `[DONE]`.
+
+**Setup.** The player reads `config.toml` from the directory it is started in, the repository
+root. That file is a gitignored working copy. Save yours first, then copy the module's config
+there and point `app_folder` at `target/debug`:
+
+```bash
+cp config.toml config.toml.mine                      # restore it when finished
+cp surge-modules/surge-mod-text/config.toml config.toml
+# edit [startup_app].app_folder to "target/debug"
+cargo build --features validation_layers
+RUST_LOG=info cargo run -p surge-player --features validation_layers
+```
+
+The build must include the fix above (`shaderDemoteToHelperInvocation` in `device.rs`).
+
+For every **fullscreen** run, on a Wayland session, start the player through XWayland, so that the
+swapchain has the size of the screen:
+
+```bash
+env -u WAYLAND_DISPLAY RUST_LOG=info cargo run -p surge-player --features validation_layers
+```
+
+With `WAYLAND_DISPLAY` unset, winit falls back to X11, which XWayland provides through `DISPLAY`.
+Set the desktop scale to 100% for these runs. At any other scale the compositor resizes the X11
+window's image, and single pixels can no longer be judged. Windowed runs can use either command.
+
+Every run uses the validation layers. A layer message is logged as `Vulkan warning (..)` or
+`Vulkan error (..)`. Any such message is a failure, unless it also appears on `e0b5f20`, the commit
+before Step 4, in which case record it as already there. Press Space to freeze the scroll and the
+drift, and use a screen magnifier, or a screenshot at 100% zoom, to judge single pixels.
+
+**A. `surge-mod-text`, windowed** (`windowed = true`, 800x600, so one design pixel is one window
+pixel and every clip edge falls exactly on a pixel centre). Checks A.1 to A.5 passed in the first
+pass. The fix changes no pixel, so only A.6 is repeated:
+
+- [x] A.1. No text and no part of the face is drawn on or outside either red frame, at any moment
+      of the scroll or the drift.
+- [x] A.2. Each of the six uppercase, digit and punctuation lines is drawn correctly the first time
+      it scrolls in through the bottom edge: no blank, garbled or partial glyphs.
+- [x] A.3. At the top and bottom edges the cut is one straight horizontal line across neighbouring
+      glyphs, and it does not move or flicker while the text scrolls. The same holds for the
+      vertical cut at the right edge, on the three lines that are too wide.
+- [x] A.4. The cut sits right against the inner edge of the frame on all four sides of both
+      rectangles, with no gap of background between them and no overlap.
+- [x] A.5. The face is cut by all four edges of its frame in turn as it drifts.
+- [ ] A.6. No validation message, from start-up to closing the window.
+
+**B. `surge-mod-text`, fullscreen through XWayland** (`windowed = false` in the root
+`config.toml`, started with the second command of the setup). On a 1920x1080 monitor, the
+following is what a correct run looks like. The scale is `min(1920/800, 1080/600) = 1.8`, so the
+scene is 1440x1080 with a bar 240 pixels wide on the left and on the right, and none at the top or
+bottom. On another monitor, record its resolution and work the numbers out the same way. The
+resolution must not be a whole multiple of 800x600, and the aspect ratio must not be 4:3.
+
+Monitor resolution used: ____
+
+- [ ] B.1. The image is letterboxed: a bar on each of two opposite sides, in the clear colour, and
+      the scene keeps its 4:3 shape and is centred. If the scene sits in the top-left corner at
+      800x600 instead, the player did not run through X11; check the command.
+- [ ] B.2. The observations A.1, A.2, A.3 and A.5 hold again at this scale. For A.2, watch the
+      first pass after start-up: every start begins with an empty glyph cache.
+- [ ] B.3. On every side of both rectangles, the cut lines up with the inner edge of the red frame
+      to within one pixel. The frame bars are scaled by the GPU, through the projection and the
+      viewport. The clip edges are scaled on the CPU by `clip_bounds_to_window`. This check is the
+      only one that compares the two, and the windowed run cannot, because there both are the
+      identity. On 1920x1080, a design coordinate `d` lands at window pixel `1.8 d + 240` across
+      and `1.8 d` down. The edges land between pixel centres, so the expected result is exact:
+
+      | Edge | Design | Window | Last frame pixel | First or last content pixel |
+      |------|--------|--------|------------------|-----------------------------|
+      | Text, left | x 40.5 | 312.9 | column 312 | column 313 |
+      | Text, right | x 400.5 | 960.9 | column 961 | column 960 |
+      | Face, left | x 460.5 | 1068.9 | column 1068 | column 1069 |
+      | Face, right | x 760.5 | 1608.9 | column 1609 | column 1608 |
+      | Both, top | y 230.5 | 414.9 | row 414 | row 415 |
+      | Both, bottom | y 530.5 | 954.9 | row 955 | row 954 |
+
+      Pixel numbers count from 0 at the top-left corner of the screen. Where text or the face
+      reaches the edge, judge each side on a frozen frame. A strip of background between the
+      content and the red bar is a gap. Content pixels on top of the red bar are an overlap. One
+      pixel either way is within the tolerance §3.4 explains. More than one pixel is a failure,
+      and its pattern says where the fault is. An error that grows from left to right, or from top
+      to bottom, means the scale is wrong. The same error on every edge in the same direction
+      means the offset is wrong. Either way `clip_bounds_to_window` disagrees with the viewport.
+- [ ] B.4. No validation message.
+
+**C. The other checked-in modules, the outstanding manual checks of Steps 4 and 5.** None of them
+sets a clip, so this checks that items with no clip render as before. For each module, copy its
+`config.toml` to the root as in the setup, with `app_folder = "target/debug"`. Run it once
+windowed and once with `windowed = false` through XWayland. The fullscreen run shows that `draw`
+letterboxes from the rectangle stored in `new`. "As before" means as on `e0b5f20`. If in doubt,
+build that commit in a scratch worktree and run it next to this one.
+
+- [ ] C.1. `surge-mod-default`: the depth, alpha-blending, motion and animation sprites look as
+      before, letterboxed when fullscreen. No validation message.
+- [ ] C.2. `surge-mod-2048`: the board, the pieces, the button and the text look as before,
+      letterboxed when fullscreen, and the game plays. No validation message.
+- [ ] C.3. `surge-mod-stress`: the grid of faces fills the letterboxed area and scrolls. No
+      validation message.
+
+**Record** in this Resolution: the monitor resolution of run B, one line per box above, and any
+validation message with the commit it first appears on. Then restore your config with
+`mv config.toml.mine config.toml`.
+
+Frame time of `surge-mod-stress` after Steps 4 and 5, on `88a0341`, with the setup of the Step 1
+baseline: 50,000 sprites, 800 x 600 windowed, vsync and FPS cap off, release builds, 45 s per run,
+same hardware and driver. Each build was run twice. As a control, the baseline commit `88c403a`
+was rebuilt in a scratch worktree and measured again in the same session.
+
+| Build | Commit | fps | Mean | Worst (range over windows) |
+|-------|--------|-----|------|----------------------------|
+| Staged release binary | `88c403a`, Step 1 | 877–903 | 1.11–1.14 ms | 1.20–15.78 ms |
+| Staged release binary | `88c403a`, control | 871–898 | 1.11–1.15 ms | 1.20–10.62 ms |
+| Staged release binary | `88a0341` | 820–867 | 1.15–1.22 ms | 1.20–12.44 ms |
+| Dev mode, after warm-up | `88c403a`, Step 1 | 147–153 | 6.55–6.84 ms | 7.29–10.87 ms |
+| Dev mode, after warm-up | `88c403a`, control | 150–154 | 6.51–6.67 ms | 7.69–10.37 ms |
+| Dev mode, after warm-up | `88a0341` | 135–141 | 7.10–7.39 ms | 7.91–11.35 ms |
+
+The dev-mode rows leave out the first five windows of each run, as Step 1 asks. Dev mode now
+settles after three or four windows.
+
+The control matches the Step 1 baseline, so the difference comes from the change and not from the
+machine. In the staged binary the typical mean goes from about 1.12 ms to about 1.17 ms, 0.05 ms or
+4 to 5 percent, for the larger record, the cull comparison, the varying and the test. In dev mode it
+goes from about 6.63 ms to about 7.30 ms, 0.67 ms or about 10 percent. That is more than the extra
+byte per sprite on the wire suggests on its own. The cause was not investigated in this step. The
+early depth cost is not measured (§3.7).
+
+The rustdoc of `InstanceInfo::clip`, `TextRun::clip` and `draw_text_clipped` already pointed to
+`ClipRect` from Steps 1 and 2. `cargo test --workspace --no-fail-fast` passes and
+`cargo clippy --workspace --all-targets` reports no warnings. `cargo fmt --check` reports only the
+diff in `surge-mod-stress/src/lib.rs` that Step 5 recorded.
+
 ## 5. Self-critique
 
 - **The part that matters most is the part no test covers.** Every automated test here checks a
@@ -601,6 +849,11 @@ The README has no section on the drawing API, so nothing is added there.
   offsets copied by hand from the GLSL. They catch a field moved on the Rust side. They do not
   catch `clip` and `subtexture_data`, two fields of the same type, swapped in the GLSL alone,
   because nothing reads the shader's layout back.
+- **No automated check sees what the validation layers see.** The `discard` added in Step 4
+  needed a device feature that was not enabled, and this was found only at the first manual run
+  with the layers. The build compiles the shaders but never creates a shader module, and the stress
+  measurement used release builds without the layers. A change to a shader can need a new device
+  feature, and nothing short of a run with the layers shows it.
 - **The player now computes the viewport transform twice.** The GPU maps design pixels to window
   pixels through the projection and the viewport, and `clip_bounds_to_window` repeats that mapping
   on the CPU. The two must agree, and nothing but the stored letterbox rectangle ties them
@@ -668,15 +921,16 @@ The README has no section on the drawing API, so nothing is added there.
 
 ## 6. Open decisions
 
-Proposed defaults that the author has not confirmed. Items 4 and 6 are the exception: the author
-settled them, they are rows 3 and 4 of §3.0, and they stay here, under their old numbers, with the
-alternative that was rejected.
+Proposed defaults that the author has not confirmed. Items 2, 4 and 6 are the exception: the author
+settled them, 4 and 6 are rows 3 and 4 of §3.0, and all three stay here, under their old numbers,
+with the alternative that was rejected.
 
 1. **Text API.** Proposed: add `draw_text_clipped`, keep `draw_text` unchanged. Alternative: give
    `draw_text` a sixth argument, `clip: Option<ClipRect>`, and update its seven call sites.
-2. **Where the demonstration lives.** Proposed: the text part in `surge-mod-text`, the sprite part
-   in `surge-mod-default`. Alternative: both in `surge-mod-text`, which would then load a texture
-   and stop being a text-only module.
+2. **Where the demonstration lives.** Settled in Step 6: both in `surge-mod-text`, which now loads
+   two textures and is no longer a text-only module. The frame of sprites that Step 6 draws around
+   the text rectangle needs a texture in that module anyway. Rejected: the text part in
+   `surge-mod-text` and the sprite part in `surge-mod-default`.
 3. **A `Default` or builder for `InstanceInfo`.** Proposed: not in this plan. Alternative: add it
    in Step 1, so this is the last field that breaks every literal.
 4. **Field shape of `ClipRect`.** Settled: `min` and `max` (§3.0, row 3). Rejected: `origin` and

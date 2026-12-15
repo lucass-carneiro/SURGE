@@ -45,6 +45,7 @@ fn device_has_required_features(
         && features12.descriptor_binding_partially_bound == vk::TRUE
         && features13.dynamic_rendering == vk::TRUE
         && features13.synchronization2 == vk::TRUE
+        && features13.shader_demote_to_helper_invocation == vk::TRUE
 }
 
 // TAG: Device extensions
@@ -292,9 +293,14 @@ pub(super) fn create_logical_device(
     let extensions = get_required_device_extensions();
 
     // TAG: Device features
+    // `shader_demote_to_helper_invocation`: the shaders are compiled for Vulkan 1.3 (SPIR-V 1.6),
+    // where glslang emits `discard` as OpDemoteToHelperInvocation. The clip test in sprite.frag
+    // and font.frag discards, so the feature must be enabled. Vulkan 1.3 requires every device
+    // to support it, so the matching check in `device_has_required_features` rejects nothing.
     let mut features13 = vk::PhysicalDeviceVulkan13Features::default()
         .dynamic_rendering(true)
-        .synchronization2(true);
+        .synchronization2(true)
+        .shader_demote_to_helper_invocation(true);
 
     let mut features12 = vk::PhysicalDeviceVulkan12Features::default()
         .buffer_device_address(true)

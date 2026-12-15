@@ -62,7 +62,7 @@ The modules currently in the workspace:
 |--------|------------|
 | `surge-mod-2048` | A playable 2048, with sprites and a text score display. The reference "real game". |
 | `surge-mod-default` | A sprite-only demo: a moving, sprite-sheet-animated face. The module the player's reload test builds. |
-| `surge-mod-text` | A text-only demo that exercises the whole shaping → wire → rasterization → atlas → draw path, including a live counter that pushes new glyphs through the cache at runtime. |
+| `surge-mod-text` | A text demo that exercises the whole shaping → wire → rasterization → atlas → draw path, including a live counter that pushes new glyphs through the cache at runtime. It also demonstrates clip rectangles: a column of text that scrolls behind a fixed clip, and a sprite larger than its clip, each inside a frame of sprites. Space pauses the scrolling. |
 
 # Building and running
 
@@ -162,7 +162,7 @@ successful F5. Dev mode supports Linux and Windows.
 
 ## Tests
 
-Tests live in `surge-core`, `surge-sdk`, `surge-player` and `surge-mod-2048`. No test needs a GPU or
+Tests live in `surge-core`, `surge-sdk`, `surge-player`, `surge-mod-2048` and `surge-mod-text`. No test needs a GPU or
 a window: Vulkan-facing logic is kept in pure helpers so it can be tested directly.
 
 ```bash
