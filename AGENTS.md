@@ -20,6 +20,8 @@ This file provides guidance to coding agents when working with code in this repo
 
 - Code reviews live in `docs/code_reviews/`, numbered `review_<n>.md`
 - Design plans live in `docs/design/`.
+- Concluded design plans live in `docs/design/done`.
+- Bug reports live in `docs/bugs`.
 
 Design plans should have the following general section structure:
   1. What is being implemented.

@@ -1,8 +1,8 @@
 # Clip rectangles for sprites and text runs
 
-**Status:** Draft. The four decisions in §3.0 were settled with the author. The other items in §6
-are proposed defaults that are deliberately left open for review before Step 0 starts. No code has
-been written.
+**Status:** Implemented. Steps 0 to 6 are done, and each has its Resolution. The human checks of
+Step 6 passed on 2026-12-20. The swapchain-size bug under Wayland that Step 6 found is outside this
+plan and is still open. It is reported in `docs/bugs/wayland-swapchain-size.md`.
 
 ---
 
@@ -517,6 +517,10 @@ nothing changed for sprites with no clip and that `draw` letterboxes from the st
 validation layers reject `sprite.frag`, because the device did not enable
 `shaderDemoteToHelperInvocation`. The device now enables it (Step 6, findings).
 
+*Later result.* Run C of Step 6 was this manual check. It passed on 2026-12-20 for
+`surge-mod-default`, `surge-mod-2048` and `surge-mod-stress`, windowed and fullscreen (Step 6,
+result of the human checks).
+
 ### Step 5: **[DONE]** Font pipeline (`surge-core`)
 
 The same change for the font `InstanceRecord`, `font.vert`, `font.frag`, `FontDatabase::new` and
@@ -564,7 +568,11 @@ rectangle.
 *Later finding.* The same validation error as in Step 4, for `font.frag`, and the same fix (Step
 6, findings).
 
-### Step 6: Demonstration, measurement, docs
+*Later result.* Runs A, B and C of Step 6 were this manual check, for `surge-mod-text` and
+`surge-mod-2048`. They passed, windowed and fullscreen, the last of them on 2026-12-20 (Step 6,
+result of the human checks).
+
+### Step 6: **[DONE]** Demonstration, measurement, docs
 
 Show both paths on screen in a checked-in module (which one is §6.2): a column of text lines that
 scrolls behind a fixed clip rectangle, so glyphs are visibly cut mid-height at the top and bottom
@@ -606,7 +614,7 @@ The README has no section on the drawing API, so nothing is added there.
 
 **Verification:** the observations above, by a human at the window. `cargo test --workspace` green.
 
-**Resolution (in progress: see "Human checks still required" below):** The demonstration is in
+**Resolution:** The demonstration is in
 `surge-mod-text`, the alternative of §6.2, which the author chose because the frame needs sprites
 in the same module as the text. The module gained two assets. `white.png` is an 8x8 solid white
 texture, tinted by `color_multiplier` for the frames. `awesomeface.png` is copied from
@@ -702,11 +710,12 @@ in run A.
 
 **Run C** had not been started.
 
-#### Human checks still required
+#### Human checks
 
 These checks need a person at the window. Step 6, and with it the manual checks of Steps 4 and 5,
 is done once every box is ticked and the results are written into this Resolution. Then mark the
-step `[DONE]`.
+step `[DONE]`. Every box is now ticked, and the results are under "Result of the human checks"
+below.
 
 **Setup.** The player reads `config.toml` from the directory it is started in, the repository
 root. That file is a gitignored working copy. Save yours first, then copy the module's config
@@ -752,7 +761,7 @@ pass. The fix changes no pixel, so only A.6 is repeated:
 - [x] A.4. The cut sits right against the inner edge of the frame on all four sides of both
       rectangles, with no gap of background between them and no overlap.
 - [x] A.5. The face is cut by all four edges of its frame in turn as it drifts.
-- [ ] A.6. No validation message, from start-up to closing the window.
+- [x] A.6. No validation message, from start-up to closing the window.
 
 **B. `surge-mod-text`, fullscreen through XWayland** (`windowed = false` in the root
 `config.toml`, started with the second command of the setup). On a 1920x1080 monitor, the
@@ -761,14 +770,23 @@ scene is 1440x1080 with a bar 240 pixels wide on the left and on the right, and 
 bottom. On another monitor, record its resolution and work the numbers out the same way. The
 resolution must not be a whole multiple of 800x600, and the aspect ratio must not be 4:3.
 
-Monitor resolution used: ____
+Monitor resolution used: 1920x1080
 
-- [ ] B.1. The image is letterboxed: a bar on each of two opposite sides, in the clear colour, and
+Run on 2026-12-20, from the repository root, with the root `config.toml` being the module's config
+with `windowed = false` and `app_folder = "target/debug"`. The commands were these, with the
+output of the second, both stdout and stderr, captured to a file:
+
+```bash
+cargo build --features validation_layers
+env -u WAYLAND_DISPLAY RUST_LOG=info cargo run --features validation_layers --bin surge-player
+```
+
+- [x] B.1. The image is letterboxed: a bar on each of two opposite sides, in the clear colour, and
       the scene keeps its 4:3 shape and is centred. If the scene sits in the top-left corner at
       800x600 instead, the player did not run through X11; check the command.
-- [ ] B.2. The observations A.1, A.2, A.3 and A.5 hold again at this scale. For A.2, watch the
+- [x] B.2. The observations A.1, A.2, A.3 and A.5 hold again at this scale. For A.2, watch the
       first pass after start-up: every start begins with an empty glyph cache.
-- [ ] B.3. On every side of both rectangles, the cut lines up with the inner edge of the red frame
+- [x] B.3. On every side of both rectangles, the cut lines up with the inner edge of the red frame
       to within one pixel. The frame bars are scaled by the GPU, through the projection and the
       viewport. The clip edges are scaled on the CPU by `clip_bounds_to_window`. This check is the
       only one that compares the two, and the windowed run cannot, because there both are the
@@ -791,7 +809,11 @@ Monitor resolution used: ____
       and its pattern says where the fault is. An error that grows from left to right, or from top
       to bottom, means the scale is wrong. The same error on every edge in the same direction
       means the offset is wrong. Either way `clip_bounds_to_window` disagrees with the viewport.
-- [ ] B.4. No validation message.
+- [x] B.4. No validation message. The captured log covers the run from start-up to `Vulkan
+      cleanup complete`. Every log line in it is at the info level, and none contains `Vulkan
+      warning` or `Vulkan error`. It shows `VK_LAYER_KHRONOS_validation` loaded, so the layers
+      were active, and `VK_KHR_xlib_surface` among the instance extensions, so the run went
+      through X11.
 
 **C. The other checked-in modules, the outstanding manual checks of Steps 4 and 5.** None of them
 sets a clip, so this checks that items with no clip render as before. For each module, copy its
@@ -800,16 +822,43 @@ windowed and once with `windowed = false` through XWayland. The fullscreen run s
 letterboxes from the rectangle stored in `new`. "As before" means as on `e0b5f20`. If in doubt,
 build that commit in a scratch worktree and run it next to this one.
 
-- [ ] C.1. `surge-mod-default`: the depth, alpha-blending, motion and animation sprites look as
+- [x] C.1. `surge-mod-default`: the depth, alpha-blending, motion and animation sprites look as
       before, letterboxed when fullscreen. No validation message.
-- [ ] C.2. `surge-mod-2048`: the board, the pieces, the button and the text look as before,
+- [x] C.2. `surge-mod-2048`: the board, the pieces, the button and the text look as before,
       letterboxed when fullscreen, and the game plays. No validation message.
-- [ ] C.3. `surge-mod-stress`: the grid of faces fills the letterboxed area and scrolls. No
+- [x] C.3. `surge-mod-stress`: the grid of faces fills the letterboxed area and scrolls. No
       validation message.
 
 **Record** in this Resolution: the monitor resolution of run B, one line per box above, and any
 validation message with the commit it first appears on. Then restore your config with
 `mv config.toml.mine config.toml`.
+
+#### Result of the human checks (2026-12-20)
+
+Every check of runs A, B and C passed. Run B used a 1920x1080 monitor, through XWayland, so the
+letterbox scale was 1.8 with a bar of 240 pixels on the left and on the right.
+
+- **Nothing bleeds, and hidden glyphs are correct.** No text and no part of the face was drawn on
+  or outside either frame, windowed or fullscreen (A.1, B.2). The six lines that start below the
+  rectangle were drawn correctly the first time they scrolled in, in both runs (A.2, B.2). The face
+  was cut by all four edges of its frame in turn (A.5, B.2).
+- **The cut edge is straight and steady.** At the top, bottom and right edges the cut was one
+  straight line across neighbouring glyphs and did not move or flicker while the text scrolled, in
+  both runs (A.3, B.2). Windowed, it sat right against the inner edge of the frame on every side,
+  with no gap and no overlap (A.4).
+- **The fullscreen cut lines up with the frame.** At scale 1.8 with the 240 pixel offset, the cut
+  lined up with the inner edge of the frame of sprites to within one pixel on every side of both
+  rectangles (B.3). `clip_bounds_to_window` on the CPU agrees with the projection and the viewport
+  on the GPU.
+- **Items with no clip render as before.** `surge-mod-default`, `surge-mod-2048` and
+  `surge-mod-stress` looked as on `e0b5f20`, windowed and fullscreen, and were letterboxed when
+  fullscreen (C.1 to C.3). So `draw` letterboxes correctly from the rectangle stored in `new`.
+  This closes the manual checks of Steps 4 and 5.
+- **Validation.** The only validation message in any run was the `DemoteToHelperInvocation` error
+  of the first pass. It first appears on `256ea43` (Step 4) and is fixed in `86be451`. With the
+  fix, no run logged a `Vulkan warning` or a `Vulkan error` (A.6, B.4, C.1 to C.3).
+
+#### Measurement
 
 Frame time of `surge-mod-stress` after Steps 4 and 5, on `88a0341`, with the setup of the Step 1
 baseline: 50,000 sprites, 800 x 600 windowed, vsync and FPS cap off, release builds, 45 s per run,
