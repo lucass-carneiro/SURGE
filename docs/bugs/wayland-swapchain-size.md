@@ -1,23 +1,31 @@
 # Under Wayland the swapchain keeps the design resolution, so fullscreen is not letterboxed
 
-**Status:** Open. Found on 2026-12-14, during Step 6 of `docs/design/done/clip-rectangles.md`. Not
-fixed as of `86be451`.
+**Status:** Fixed on 2026-12-20 (§7). Found on 2026-12-14, during Step 6 of
+`docs/design/done/clip-rectangles.md`. The checks of §8 that need a person at the window, or a
+monitor at 100% desktop scale, are still to be done.
 
 ---
 
 ## 1. Summary
 
-On a Wayland session, with `windowed = false`, the player does not scale the scene to the screen.
-The scene is drawn at the design resolution, 1:1, in the top-left corner of the fullscreen window.
-On X11, on XWayland and on Windows the same build letterboxes the scene correctly.
+On a Wayland session, with `windowed = false`, the player did not letterbox the scene. Two
+pictures were seen, on two set-ups, and both have the same cause:
 
-The swapchain is created with the design resolution from `config.toml` instead of the size of the
+- The scene drawn at the design resolution, 1:1, in the top-left corner of the screen (first
+  observation, 2026-12-14).
+- The scene stretched to fill the whole screen, blurred and with its aspect ratio lost (second
+  observation, 2026-12-20).
+
+On X11, on XWayland and on Windows the same build letterboxed the scene correctly.
+
+The swapchain was created with the design resolution from `config.toml` instead of the size of the
 window. On most platforms the surface overrides that with its real size. A Wayland surface does
-not, so the swapchain stays at the design resolution whatever the size of the window is.
+not, so the swapchain stayed at the design resolution whatever the size of the window was. What is
+then on screen depends on what the compositor does with an image that is smaller than the window.
 
 ## 2. How to reproduce
 
-On Linux, in a Wayland session, from the repository root:
+On a build from before the fix, on Linux, in a Wayland session, from the repository root:
 
 ```bash
 cp config.toml config.toml.mine                      # restore it when finished
@@ -34,25 +42,33 @@ smaller than a common monitor and has a different aspect ratio.
 1440x1080 and centred, with a bar 240 pixels wide in the clear colour on the left and on the
 right.
 
-**Actual:** the scene is 800x600, at 1:1, in the top-left corner of the screen. There are no
-bars and no scaling.
+**Actual, first observation** (1920x1080 monitor): the scene is 800x600, at 1:1, in the top-left
+corner of the screen. There are no bars and no scaling.
+
+**Actual, second observation** (2560x1600 panel at 160% desktop scale, `surge-mod-stress`, design
+resolution 500x800): the scene fills the whole screen. It is stretched 5.12 times across and 2
+times down, so the sprites are wide and blurred. There are no bars.
 
 ## 3. Environment
 
-Where it was observed. The versions were read on 2026-12-20. The desktop scale during the
-observation was not recorded.
+Common to both observations. The versions were read on 2026-12-20.
 
 - Arch Linux, KDE Plasma 6.8.4 (KWin), Wayland session.
 - NVIDIA GeForce RTX 4090 Laptop GPU, driver 620.85.02.
-- Monitor 1920x1080.
 - winit 0.30.12, which picks the Wayland backend whenever `WAYLAND_DISPLAY` is set.
 
-The cause in §4 does not depend on the compositor or on the driver. What the compositor does with
-a buffer smaller than the fullscreen window may differ. KWin puts it in the top-left corner.
+First observation, 2026-12-14: monitor 1920x1080. The desktop scale was not recorded.
+
+Second observation, 2026-12-20: laptop panel 2560x1600 at 160% desktop scale, so the fullscreen
+window is 1600x1000 logical pixels and 2560x1600 physical pixels.
+
+The cause in §4 does not depend on the compositor or on the driver. The picture on screen does
+(§4, "What the compositor shows").
 
 ## 4. Cause
 
-`create_swapchain` (`surge-core/src/vulkan/image.rs`) chooses the swapchain extent like this:
+Before the fix, `create_swapchain` (`surge-core/src/vulkan/image.rs`) chose the swapchain extent
+like this:
 
 ```rust
 let extent = if surface_capabilities.current_extent.width != u32::MAX {
@@ -65,9 +81,9 @@ let extent = if surface_capabilities.current_extent.width != u32::MAX {
 };
 ```
 
-`width` and `height` come from its two callers, `VulkanContext::new` (`ctx_new_drop.rs`) and
-`VulkanContext::recreate_swapchain` (`ctx_swpc.rs`). Both pass `config.resolution.width` and
-`config.resolution.height`, which is the design resolution. Neither is given the size of the
+`width` and `height` came from its two callers, `VulkanContext::new` (`ctx_new_drop.rs`) and
+`VulkanContext::recreate_swapchain` (`ctx_swpc.rs`). Both passed `config.resolution.width` and
+`config.resolution.height`, which is the design resolution. Neither was given the size of the
 window.
 
 - **X11, XWayland, Windows.** The surface reports its real size in `current_extent`. The first
@@ -77,9 +93,9 @@ window.
   "the application chooses the size". The second branch is taken. The clamp does nothing, because
   the allowed range is wide. The swapchain gets the design resolution.
 
-With an 800x600 swapchain and an 800x600 design resolution, `letterbox` returns the identity: no
-scale and no offset. The renderer draws correctly into an 800x600 image, and the compositor shows
-that image unscaled in a 1920x1080 window.
+With a swapchain of the design resolution, `letterbox` returns the identity: no scale and no
+offset. The renderer draws correctly into an image of the design resolution, and the compositor
+is left to fit that image into a larger window.
 
 Three things support this:
 
@@ -89,51 +105,68 @@ Three things support this:
 2. The same build, started with `WAYLAND_DISPLAY` unset so that winit uses X11 through XWayland,
    letterboxes correctly. This was checked by eye on 2026-12-20 (run B of the clip-rectangle plan),
    and the log of that run lists `VK_KHR_xlib_surface`.
-3. The code above. No Wayland run has logged the swapchain extent, so the 800x600 swapchain itself
-   is inferred from the code and from what is on screen, not read from a log.
+3. A run on 2026-12-20, with a temporary log line in `create_swapchain`, under Wayland, with
+   `windowed = false` and a design resolution of 500x800. The surface capabilities were those of
+   item 1. The window was 2560x1600. The swapchain was created at 500x800, at start-up and again
+   on the rebuild that the first `Resized` event requests.
 
-The second branch has passed the design resolution since the swapchain code was first written.
+The second branch had passed the design resolution since the swapchain code was first written.
 `5f37add` added the first branch, which made X11 and Windows follow the surface. It left the
 `u32::MAX` case as it was.
 
-## 5. What is affected
+### What the compositor shows
+
+winit's Wayland backend attaches a `wp_viewport` to the window's surface when the compositor
+offers both `wp_fractional_scale_manager_v1` and `wp_viewporter`. KWin offers both. On every
+configure, winit sets the destination of the viewport to the logical size of the window. The
+compositor then scales whatever image the surface has to that size. That is the stretch of the
+second observation.
+
+The 1:1 picture of the first observation was not reproduced. From winit's code a stretch is
+expected at a 100% desktop scale too, so that picture is not explained. A swapchain of the design
+resolution is wrong in both cases, and the fix does not depend on which picture the compositor
+gives.
+
+## 5. What was affected
 
 Observed:
 
-- **Fullscreen under Wayland.** The scene is not scaled and not centred (§2).
-- **The README is wrong for Wayland.** It says the renderers project the design resolution onto
+- **Fullscreen under Wayland.** The scene was not letterboxed (§2).
+- **A swapchain rebuild changed nothing under Wayland.** The `Resized` handler in
+  `surge-player/src/lib.rs` requested a rebuild when the window size changed, and
+  `recreate_swapchain` passed the design resolution again (§4, item 3).
+- **Windowed mode at a desktop scale other than 100%, by at most one pixel.** winit converts the
+  requested size to logical pixels with the scale of the window, rounds, and converts back. At
+  160%, a request of 500x800 gives a window of 501x800 physical pixels, and a request of 800x600
+  gives 800x600. A 500x800 swapchain in a 501x800 window is stretched by one pixel across. The
+  window is not scaled by the desktop, which an earlier version of this report supposed.
+- **A second swapchain at start-up.** `last_window_size` started as the design resolution, so the
+  first `Resized` event of a fullscreen window always differed from it. The swapchain and both
+  databases were then built a second time, right after start-up.
+- **The README was wrong for Wayland.** It says the renderers project the design resolution onto
   the swapchain with letterboxing, "so the aspect ratio is preserved whatever the real surface
-  size is". Under Wayland the swapchain never has the real surface size.
+  size is". Under Wayland the swapchain never had the real surface size.
 
 Inferred from the code, not checked at a window:
 
-- **A swapchain rebuild changes nothing under Wayland.** The `Resized` handler in
-  `surge-player/src/lib.rs` sets `recreate_swapchain` when the window size changes.
-  `recreate_swapchain` then passes the design resolution again and gets the same extent. The
-  comment in that handler says `create_swapchain` clamps the design resolution "to whatever the
-  surface capabilities actually allow". Under Wayland the capabilities allow anything from 1 to
-  16384, so the clamp does not bring the extent to the size of the window.
-- **Staged release binaries.** They link the same player code, so they should behave the same.
-- **Windowed mode at a desktop scale other than 100%.** The window is requested with a physical
-  size equal to the design resolution. If the compositor gives it a different physical size, the
-  swapchain will again not match the window. The first screenshot in Step 6 of the clip-rectangle
-  plan "was scaled by the desktop", which fits this, but it was not looked into.
+- **The cursor mapping, when the picture is stretched.** winit reports the cursor in physical
+  pixels of the window. `window_to_design` maps through the swapchain extent, which was the
+  design resolution, so the mapping was the identity. A cursor at the right edge of a 2560 pixel
+  window was then reported at 2560 in a design 500 wide. With the 1:1 picture of the first
+  observation, the identity is correct, and the cursor hits what is drawn.
+- **Staged release binaries.** They link the same player code, so they behaved the same.
 
 Not affected:
 
 - **X11, XWayland and Windows**, for the reason in §4.
 - **Windowed mode under Wayland, when the window has the design resolution.** The swapchain then
-  matches the window. Run A of the clip-rectangle plan was a windowed run in a Wayland session,
+  matched the window. Run A of the clip-rectangle plan was a windowed run in a Wayland session,
   and its cuts sat exactly against the frames.
-- **The cursor mapping, probably.** `window_to_design` maps through the swapchain extent. With
-  the extent equal to the design resolution the mapping is the identity, and the picture is also
-  drawn 1:1 from the top-left corner of the window. So the cursor should still hit what is drawn.
-  This was not checked.
 
 ## 6. Workaround
 
-Start the player through XWayland by unsetting `WAYLAND_DISPLAY`. winit then falls back to X11,
-which needs `DISPLAY` to be set:
+Only needed on a build from before the fix. Start the player through XWayland by unsetting
+`WAYLAND_DISPLAY`. winit then falls back to X11, which needs `DISPLAY` to be set:
 
 ```bash
 env -u WAYLAND_DISPLAY RUST_LOG=info cargo run -p surge-player
@@ -142,45 +175,70 @@ env -u WAYLAND_DISPLAY RUST_LOG=info cargo run -p surge-player
 The same works for a staged release binary. `WINIT_UNIX_BACKEND=x11` does not work: winit removed
 that variable in 0.29.
 
-## 7. Proposed fix
+## 7. Fix
 
-Give the swapchain the size of the window, and use `config.resolution` only as the design
+The swapchain is given the size of the window, and `config.resolution` is used only as the design
 resolution.
 
-- `VulkanContext::new` and `VulkanContext::recreate_swapchain` take the window's physical inner
-  size and pass it to `create_swapchain` as `width` and `height`. The player has it: `new` is
-  given the `Window`, and the `Resized` handler keeps the latest size in `last_window_size`.
-- `create_swapchain` keeps both branches. A surface that reports its size is still followed. The
-  requested size is used only for the `u32::MAX` case, and is now the size of the window.
-- The comment in the `Resized` handler is corrected, and the README sentence becomes true again.
+- `swapchain_extent` (`image.rs`) is a new pure function of the surface capabilities and the size
+  of the window. A surface that reports its size is still followed. For the `u32::MAX` case it
+  returns the size of the window, held to the allowed range. `create_swapchain` calls it, and now
+  logs the extent it creates.
+- `VulkanContext::new` passes `window.inner_size()`. `VulkanContext::recreate_swapchain` takes the
+  size of the window as a new argument, and the player passes `last_window_size`.
+- The player sets `last_window_size` from `window.inner_size()` when it creates the window. A
+  first `Resized` event with that same size no longer requests a rebuild.
+- The comment in the `Resized` handler is corrected. The README sentence is true again and was not
+  changed.
 
-Points to settle when it is implemented:
+The three points that were open:
 
-- **The size at start-up.** Under Wayland the window may still have the requested size when the
-  Vulkan context is created, and get the fullscreen size from the compositor a moment later, as a
-  `Resized` event. The handler already requests a rebuild when the size changes. So the first
-  swapchain may be 800x600 and the rebuilt one 1920x1080. This needs to be confirmed in a run. If
-  the first frames show at the wrong size, the context should be created after the first size is
-  known.
-- **A size of zero.** The `Resized` handler already pauses rendering for a window with no area and
-  does not request a rebuild. The new argument must not reach `create_swapchain` as zero.
-- **A test.** The choice of the extent can move into a pure function of `current_extent`,
-  `min_image_extent`, `max_image_extent` and the requested size. It can then be tested without a
-  GPU, like the other helpers: a reported size wins over the request, and `u32::MAX` gives the
-  request clamped to the allowed range.
+- **The size at start-up.** It is not a problem. winit's Wayland `create_window` waits for the
+  first configure from the compositor before it returns. `inner_size()` was already 2560x1600 for
+  a fullscreen window, and 501x800 for a windowed request of 500x800, when the Vulkan context was
+  created. The first swapchain has the right size.
+- **A size of zero.** `swapchain_extent` never returns a zero in either direction. The `Resized`
+  handler still does not store a size with no area.
+- **A test.** `image_tests.rs` covers `swapchain_extent`: a reported size wins over the window, a
+  surface with no size takes the size of the window, the size is held to the allowed range, the
+  result is never zero, and a surface that reports a minimum above its maximum does not panic.
+  The one test that was written inside `image.rs` moved to that file.
 
-## 8. How to verify the fix
+## 8. Verification
 
-On a Wayland session, without the workaround, at 100% desktop scale:
+### Runs made on 2026-12-20
 
-- [ ] `surge-mod-text` with `windowed = false` on a 1920x1080 monitor is letterboxed: scene
-      1440x1080, centred, bars of 240 pixels on the left and on the right. The pixel table of
-      check B.3 in `docs/design/done/clip-rectangles.md` holds.
+On the machine of §3, 2560x1600 panel at 160% desktop scale, dev mode, with
+`--features validation_layers`. Each run lasted about 7 seconds and was automated. Nobody
+watched the window: the pictures were read from one screenshot per run, and the rest from the
+log.
+
+- **Wayland, `surge-mod-text`, `windowed = false`.** One swapchain, 2560x1600, created at start-up.
+  No rebuild. The scene is letterboxed and sharp. Its drawn content spans x 269 to 2292 and
+  y 88 to 1554 on the screenshot.
+- **XWayland, same configuration** (§6). The drawn content spans the same pixels as in the
+  Wayland run. The first swapchain is 800x600 and is rebuilt at 2560x1600, twice. A build from
+  before the fix logs the same sequence of rebuilds, so this is unchanged.
+- **Wayland, `surge-mod-text`, windowed.** One swapchain, 800x600. The window looks as before.
+- **Wayland, `surge-mod-stress`, `windowed = false`** (design 500x800). One swapchain, 2560x1600.
+  The drawn content spans x 790 to 1779, inside the centred 1000x1600 rectangle that `letterbox`
+  gives for this window (x 780 to 1780).
+- **No run logged a `Vulkan warning` or a `Vulkan error`.**
+- `cargo test --workspace` and `cargo clippy --workspace` pass.
+
+### Still to be done by a person
+
+On a Wayland session, without the workaround:
+
+- [ ] At 100% desktop scale, `surge-mod-text` with `windowed = false` on a 1920x1080 monitor is
+      letterboxed: scene 1440x1080, centred, bars of 240 pixels on the left and on the right. The
+      pixel table of check B.3 in `docs/design/done/clip-rectangles.md` holds.
 - [ ] `surge-mod-2048` with `windowed = false`: the button reacts to a click on the button as
       drawn, and not at an offset. This checks the cursor mapping at a scale other than 1.
-- [ ] The first frames after start-up are already at the right size, or the wrong size shows for
-      no more than a moment (§7, the size at start-up).
-- [ ] Windowed mode looks as before.
-- [ ] No validation message, with `--features validation_layers`.
+- [x] The first frames after start-up are already at the right size. The log shows one swapchain,
+      created at the size of the window (runs above).
+- [x] Windowed mode looks as before (runs above, one screenshot).
+- [x] No validation message, with `--features validation_layers` (runs above).
 
-And through XWayland, with the workaround of §6, the fullscreen run looks as before the fix.
+And through XWayland, with the workaround of §6, the fullscreen run looks as before the fix. The
+runs above support this. It was not compared by eye.

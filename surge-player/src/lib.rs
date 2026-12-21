@@ -60,10 +60,9 @@ struct SurgeContext {
     /// Whether the window title currently carries the crash suffix, so the transition into and
     /// out of the faulted state is acted on once rather than every frame.
     crash_shown: bool,
-    // Tracks the actual observed window size, purely to dedup redundant Resized
-    // events. This is NOT the engine's configured resolution: config.resolution
-    // is a fixed design constant (depth image extent, ortho projection, module
-    // pixel math) and must never be overwritten by the window manager.
+    // The window's observed size in physical pixels: what the swapchain is rebuilt at, and what
+    // dedups redundant Resized events. This is NOT config.resolution, which is the fixed design
+    // resolution and must never be overwritten by the window manager.
     last_window_size: PhysicalSize<u32>,
     /// The first fatal error hit inside an event-loop callback. Callbacks cannot return errors,
     /// so the loop is asked to exit and `run` hands this back to the caller afterwards.
@@ -162,7 +161,7 @@ impl SurgeContext {
                 .as_mut()
                 .unwrap()
                 .borrow_mut()
-                .recreate_swapchain(&self.engine_config)?;
+                .recreate_swapchain(&self.engine_config, self.last_window_size)?;
 
             let context = self.vulkan_context.as_ref().unwrap().clone();
             let create_info = create_info(&self.engine_config);
@@ -327,6 +326,10 @@ impl ApplicationHandler for SurgeContext {
                 }
             };
 
+            // The compositor may already have given the window a size other than the requested
+            // one, and that is the size the first swapchain is built at.
+            self.last_window_size = window.inner_size();
+
             match self.init_graphics(event_loop, &window) {
                 Ok(()) => {
                     self.window = Some(window);
@@ -395,11 +398,9 @@ impl ApplicationHandler for SurgeContext {
                 }
 
                 if size != self.last_window_size {
-                    // The surface's actual extent changed (e.g. compositor-imposed
-                    // resize, DPI change), so the swapchain must be rebuilt. This does
-                    // NOT change engine_config.resolution: that stays the fixed design
-                    // resolution, and create_swapchain() clamps it to whatever the
-                    // surface capabilities actually allow.
+                    // The window changed size (e.g. compositor-imposed resize, DPI change), so
+                    // the swapchain must be rebuilt at the new size. engine_config.resolution is
+                    // untouched: it stays the fixed design resolution.
                     self.last_window_size = size;
                     self.recreate_swapchain = true;
                 }

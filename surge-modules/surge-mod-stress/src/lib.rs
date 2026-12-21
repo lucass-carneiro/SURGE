@@ -36,7 +36,10 @@ fn upload_assets(canvas: &mut dyn SpriteCanvas) {
 impl SurgeApp for AppStress {
     fn on_load(&mut self, canvas: &mut dyn SpriteCanvas) {
         let info = canvas.get_create_info();
-        log::info!("Sprite stress startup: drawing {} sprites per frame", info.max_sprites);
+        log::info!(
+            "Sprite stress startup: drawing {} sprites per frame",
+            info.max_sprites
+        );
         upload_assets(canvas);
     }
 

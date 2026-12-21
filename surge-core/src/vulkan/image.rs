@@ -5,7 +5,8 @@ use vk_mem::Alloc;
 
 /// Inputs for [`create_swapchain`].
 ///
-/// `width`/`height` are only a request: the surface's own extent wins when it reports one.
+/// `window_size` is the window's size in physical pixels. It is only a request: the surface's own
+/// extent wins when it reports one.
 /// `old_swapchain` is [`vk::SwapchainKHR::null`] on first creation and the retiring swapchain on a
 /// recreate.
 pub(super) struct SwapchainParams<'a> {
@@ -14,8 +15,7 @@ pub(super) struct SwapchainParams<'a> {
     pub device: &'a ash::Device,
     pub surface_loader: &'a khr::surface::Instance,
     pub surface: vk::SurfaceKHR,
-    pub width: u32,
-    pub height: u32,
+    pub window_size: vk::Extent2D,
     pub vsync: bool,
     pub old_swapchain: vk::SwapchainKHR,
 }
@@ -27,13 +27,10 @@ pub(super) fn create_swapchain(params: SwapchainParams) -> Result<SwapchainData,
         device,
         surface_loader,
         surface,
-        width,
-        height,
+        window_size,
         vsync,
         old_swapchain,
     } = params;
-
-    log::info!("Creating swapchain");
 
     let surface_capabilities = unsafe {
         surface_loader
@@ -41,22 +38,8 @@ pub(super) fn create_swapchain(params: SwapchainParams) -> Result<SwapchainData,
             .map_err(VulkanError::SurfaceCapabilityQueryError)?
     };
 
-    // A `current_extent` of `u32::MAX` is the spec's "the surface size is up to you" sentinel;
-    // anything else is the size the surface already has, and the only one that is valid.
-    let extent = if surface_capabilities.current_extent.width != u32::MAX {
-        surface_capabilities.current_extent
-    } else {
-        vk::Extent2D {
-            width: width.clamp(
-                surface_capabilities.min_image_extent.width,
-                surface_capabilities.max_image_extent.width,
-            ),
-            height: height.clamp(
-                surface_capabilities.min_image_extent.height,
-                surface_capabilities.max_image_extent.height,
-            ),
-        }
-    };
+    let extent = swapchain_extent(&surface_capabilities, window_size);
+    log::info!("Creating {}x{} swapchain", extent.width, extent.height);
 
     let surface_formats = unsafe {
         surface_loader
@@ -177,6 +160,36 @@ pub(super) fn create_swapchain(params: SwapchainParams) -> Result<SwapchainData,
     })
 }
 
+/// The extent a swapchain on a surface with `capabilities` must have, for a window of
+/// `window_size` physical pixels.
+///
+/// A `current_extent` of `u32::MAX` is the spec's "the surface size is up to you" sentinel, which
+/// Wayland always reports: the swapchain then takes the window's size, held to the allowed range.
+/// Anything else is the size the surface already has, and the only one that is valid.
+pub(super) fn swapchain_extent(
+    capabilities: &vk::SurfaceCapabilitiesKHR,
+    window_size: vk::Extent2D,
+) -> vk::Extent2D {
+    if capabilities.current_extent.width != u32::MAX {
+        return capabilities.current_extent;
+    }
+
+    // `max` then `min` instead of `clamp`, which panics on a surface that reports min > max.
+    let fit = |size: u32, min: u32, max: u32| size.max(min).min(max).max(1);
+    vk::Extent2D {
+        width: fit(
+            window_size.width,
+            capabilities.min_image_extent.width,
+            capabilities.max_image_extent.width,
+        ),
+        height: fit(
+            window_size.height,
+            capabilities.min_image_extent.height,
+            capabilities.max_image_extent.height,
+        ),
+    }
+}
+
 pub(super) fn create_depth_image(
     memory_allocator: &vk_mem::Allocator,
     device: &ash::Device,
@@ -260,16 +273,5 @@ pub(super) fn srgb_to_linear(c: f32) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::srgb_to_linear;
-
-    #[test]
-    fn srgb_to_linear_matches_reference_points() {
-        assert_eq!(srgb_to_linear(0.0), 0.0);
-        assert!((srgb_to_linear(1.0) - 1.0).abs() < 1e-6);
-        // Mid-grey 0.5 encoded is ~0.2140 linear.
-        assert!((srgb_to_linear(0.5) - 0.2140).abs() < 1e-3);
-        // Linear segment.
-        assert!((srgb_to_linear(0.04) - 0.04 / 12.92).abs() < 1e-7);
-    }
-}
+#[path = "image_tests.rs"]
+mod tests;

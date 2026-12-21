@@ -1,6 +1,7 @@
 use super::{FRAMES_IN_FLIGHT, SwapchainImageData, VulkanContext, command, image};
 use crate::{config::EngineConfig, errors::VulkanError};
 use ash::vk;
+use winit::dpi::PhysicalSize;
 
 impl VulkanContext {
     /// The actual extent of the current swapchain images, which is what every render target
@@ -88,7 +89,12 @@ impl VulkanContext {
         Ok(out_of_date)
     }
 
-    pub fn recreate_swapchain(&mut self, config: &EngineConfig) -> Result<(), VulkanError> {
+    /// Rebuilds the swapchain for a window of `window_size` physical pixels.
+    pub fn recreate_swapchain(
+        &mut self,
+        config: &EngineConfig,
+        window_size: PhysicalSize<u32>,
+    ) -> Result<(), VulkanError> {
         log::info!("Recreating swapchain");
 
         unsafe {
@@ -128,8 +134,10 @@ impl VulkanContext {
             device: &self.device,
             surface_loader: &self.surface,
             surface: self.surface_khr,
-            width: config.resolution.width,
-            height: config.resolution.height,
+            window_size: vk::Extent2D {
+                width: window_size.width,
+                height: window_size.height,
+            },
             vsync: config.renderer.vsync,
             old_swapchain: self.swapchain_data.swapchain,
         })?;

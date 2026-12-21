@@ -101,14 +101,17 @@ impl VulkanContext {
         let (device, graphics_queue, _compute_queue, _transfer_queue) =
             device::create_logical_device(&instance, physical_device, &indices)?;
 
+        let window_size = window.inner_size();
         let swapchain_data = image::create_swapchain(image::SwapchainParams {
             instance: &instance,
             physical_device,
             device: &device,
             surface_loader: &surface_loader,
             surface: surface_khr,
-            width: config.resolution.width,
-            height: config.resolution.height,
+            window_size: vk::Extent2D {
+                width: window_size.width,
+                height: window_size.height,
+            },
             vsync: config.renderer.vsync,
             old_swapchain: vk::SwapchainKHR::null(),
         })?;
