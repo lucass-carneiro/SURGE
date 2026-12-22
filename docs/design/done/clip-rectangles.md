@@ -2,7 +2,8 @@
 
 **Status:** Implemented. Steps 0 to 6 are done, and each has its Resolution. The human checks of
 Step 6 passed on 2026-12-20. The swapchain-size bug under Wayland that Step 6 found is outside this
-plan. It was fixed on 2026-12-20, and it is reported in `docs/bugs/wayland-swapchain-size.md`.
+plan. It was fixed on 2026-12-20, and it is reported in
+`docs/bugs/done/wayland-swapchain-size.md`.
 
 ---
 

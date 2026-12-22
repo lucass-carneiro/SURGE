@@ -1,7 +1,7 @@
 # Under XWayland the swapchain is rebuilt once more right after start-up, at the same size
 
 **Status:** Open. Found on 2026-12-20, during the verification of
-`docs/bugs/wayland-swapchain-size.md`. Present at `30a29ad`.
+`docs/bugs/done/wayland-swapchain-size.md`. Present at `30a29ad`.
 
 ---
 
