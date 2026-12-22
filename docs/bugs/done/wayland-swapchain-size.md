@@ -261,4 +261,5 @@ The report was closed with these points known. None of them is a reason to keep 
   column of the window shows the clear colour.
 - **Staged release binaries.** None was run after the fix. They link the same player code.
 - **The extra rebuild through XWayland** that the runs of §8 show. It is not caused by this bug or
-  by its fix. It has its own report, which is open: `docs/bugs/xwayland-suboptimal-rebuild.md`.
+  by its fix. It has its own report, closed on 2026-12-21:
+  `docs/bugs/done/xwayland-suboptimal-rebuild.md`.

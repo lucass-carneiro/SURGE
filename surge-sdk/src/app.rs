@@ -8,7 +8,8 @@ pub trait SurgeApp {
     /// Called when the application starts
     fn on_load(&mut self, _: &mut dyn SpriteCanvas) {}
 
-    /// Called if the swapchain is recreated
+    /// Called after the player rebuilt the canvas, which happens when the swapchain changes size
+    /// or format. Everything uploaded before is gone, and texture and font ids restart at 0.
     fn on_swapchain_recreate(&mut self, _: &mut dyn SpriteCanvas) {}
 
     /// Update application state

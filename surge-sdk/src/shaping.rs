@@ -175,8 +175,8 @@ impl Font {
     /// [`resolve_asset_path`](crate::resolve_asset_path), exactly as `upload_texture` callers do.
     /// Both sides parse the file — the player loads it when it replays the recorded font load, and
     /// this call reads it here for shaping. Must be called in `on_load` *and*
-    /// `on_swapchain_recreate`, like texture uploads, because the player rebuilds its font database
-    /// and restarts font ids at 0 on a swapchain recreate.
+    /// `on_swapchain_recreate`, like texture uploads, because the player has rebuilt its font
+    /// database and restarted font ids at 0 before it calls either.
     pub fn load(canvas: &mut dyn SpriteCanvas, path: &str) -> Result<Font, CanvasError> {
         let font_id = canvas.load_font(path)?;
         let bytes = std::fs::read(path)

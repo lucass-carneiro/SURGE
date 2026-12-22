@@ -80,9 +80,9 @@ pub struct SpriteDatabase {
     ci: CreateInfo,
 
     /// Where the design resolution lands in the swapchain, as `letterbox` returns it. Computed
-    /// once: the player rebuilds every database with the swapchain, so the extent cannot change
-    /// while this database lives. `draw` sets the viewport and scissor from it and
-    /// `add_instance` maps clip rectangles with it, so the two cannot disagree.
+    /// once: the player rebuilds every database when the swapchain's extent changes, so the
+    /// extent cannot change while this database lives. `draw` sets the viewport and scissor from
+    /// it and `add_instance` maps clip rectangles with it, so the two cannot disagree.
     letterbox: (i32, i32, u32, u32),
 
     /// The number of elements currently in the database
@@ -565,9 +565,9 @@ impl SpriteDatabase {
     }
 
     /// Reads and decodes a PNG file into an RGBA byte buffer, without touching the GPU.
-    /// Callers that re-upload the same texture across a swapchain recreate (see
+    /// Callers that re-upload the same texture when the database is rebuilt (see
     /// `upload_decoded_texture`) should decode once and cache the result, rather than
-    /// calling this again on every recreate.
+    /// calling this again on every rebuild.
     pub fn decode_texture_file(texture_file: &str) -> Result<DecodedTexture, VulkanError> {
         let file = File::open(texture_file).map_err(VulkanError::TextureIOError)?;
         let buf_reader = BufReader::new(file);
@@ -639,9 +639,9 @@ impl SpriteDatabase {
     }
 
     /// Uploads an already-decoded texture to the GPU. Split out of `upload_texture` so
-    /// that callers who need to re-upload after a swapchain recreate (which rebuilds the
-    /// whole `SpriteDatabase`, GPU textures included) can cache the decode step instead of
-    /// re-reading and re-decoding the source file from disk every time.
+    /// that callers who need to re-upload after the player rebuilt the `SpriteDatabase`
+    /// (GPU textures included) can cache the decode step instead of re-reading and
+    /// re-decoding the source file from disk every time.
     ///
     /// Returns the new texture's index in upload order (see `upload_texture`).
     pub fn upload_decoded_texture(

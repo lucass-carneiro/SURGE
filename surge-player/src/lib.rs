@@ -21,10 +21,13 @@ use winit::{
 };
 
 mod canvas;
+mod rebuild;
+
+use rebuild::{PendingRebuild, RebuildReason};
 
 type PlayerError = Box<dyn Error>;
 
-/// The `CreateInfo` both databases are built from, at startup and on every swapchain recreate.
+/// The `CreateInfo` both databases are built from, at startup and whenever they are rebuilt.
 fn create_info(config: &EngineConfig) -> spd::CreateInfo {
     spd::CreateInfo {
         blending_mode: spd::BlendingMode::Alpha,
@@ -56,7 +59,7 @@ struct SurgeContext {
     // True while `about_to_wait` is sleeping (paused or faulted), so the first frame after
     // waking can discard the time spent asleep instead of handing it to `update` as `dt`.
     was_idle: bool,
-    recreate_swapchain: bool,
+    pending_rebuild: PendingRebuild,
     /// Whether the window title currently carries the crash suffix, so the transition into and
     /// out of the faulted state is acted on once rather than every frame.
     crash_shown: bool,
@@ -156,25 +159,33 @@ impl SurgeContext {
         }
 
         // Reinitialize if necessary
-        if self.recreate_swapchain {
-            self.vulkan_context
+        if self.pending_rebuild.is_pending() {
+            log::info!("Recreating swapchain ({})", self.pending_rebuild);
+
+            let swapchain_changed = self
+                .vulkan_context
                 .as_mut()
                 .unwrap()
                 .borrow_mut()
                 .recreate_swapchain(&self.engine_config, self.last_window_size)?;
 
-            let context = self.vulkan_context.as_ref().unwrap().clone();
-            let create_info = create_info(&self.engine_config);
-            self.sprite_database = Some(spd::SpriteDatabase::new(context.clone(), create_info)?);
-            self.font_database = Some(FontDatabase::new(context, create_info)?);
+            if self.pending_rebuild.needs_new_canvas(swapchain_changed) {
+                let context = self.vulkan_context.as_ref().unwrap().clone();
+                let create_info = create_info(&self.engine_config);
+                self.sprite_database =
+                    Some(spd::SpriteDatabase::new(context.clone(), create_info)?);
+                self.font_database = Some(FontDatabase::new(context, create_info)?);
 
-            let mut composite = Canvas {
-                sprites: self.sprite_database.as_mut().unwrap(),
-                fonts: self.font_database.as_mut().unwrap(),
-            };
-            self.startup_app.on_swapchain_recreate(&mut composite);
+                let mut composite = Canvas {
+                    sprites: self.sprite_database.as_mut().unwrap(),
+                    fonts: self.font_database.as_mut().unwrap(),
+                };
+                self.startup_app.on_swapchain_recreate(&mut composite);
+            } else {
+                log::info!("Swapchain format and extent are unchanged, keeping the databases");
+            }
 
-            self.recreate_swapchain = false;
+            self.pending_rebuild.clear();
         }
 
         // Acquire swapchain image. This must happen (and wait on the frame's fence)
@@ -191,12 +202,16 @@ impl SurgeContext {
             None => {
                 // Swapchain is out of date (e.g. resize, monitor/DPI change, compositor
                 // restart) - there is no valid image to render into this tick.
-                self.recreate_swapchain = true;
+                self.pending_rebuild
+                    .request(RebuildReason::AcquireOutOfDate);
                 return Ok(());
             }
         };
 
-        self.recreate_swapchain |= swpc_img_data.suboptimal;
+        if swpc_img_data.suboptimal {
+            self.pending_rebuild
+                .request(RebuildReason::AcquireSuboptimal);
+        }
 
         // Call startup app update
         // Measured start to start, so the time spent inside `update` itself counts as frame time.
@@ -264,7 +279,13 @@ impl SurgeContext {
             .borrow_mut()
             .present_swpc(&mut swpc_img_data)?;
 
-        self.recreate_swapchain |= present_out_of_date || swpc_img_data.suboptimal;
+        if present_out_of_date {
+            self.pending_rebuild
+                .request(RebuildReason::PresentOutOfDate);
+        } else if swpc_img_data.suboptimal {
+            self.pending_rebuild
+                .request(RebuildReason::PresentSuboptimal);
+        }
 
         // FPS Cap.
         let desired_frame_time = 1.0 / (self.engine_config.renderer.fps_cap as f64);
@@ -402,7 +423,16 @@ impl ApplicationHandler for SurgeContext {
                     // the swapchain must be rebuilt at the new size. engine_config.resolution is
                     // untouched: it stays the fixed design resolution.
                     self.last_window_size = size;
-                    self.recreate_swapchain = true;
+
+                    // An out-of-date present can arrive before this event, and the rebuild it
+                    // causes already takes the new size from a surface that reports its own.
+                    let already_sized = self.vulkan_context.as_ref().is_some_and(|ctx| {
+                        let extent = ctx.borrow().swapchain_extent();
+                        extent.width == size.width && extent.height == size.height
+                    });
+                    if !already_sized {
+                        self.pending_rebuild.request(RebuildReason::WindowResized);
+                    }
                 }
             }
             WindowEvent::KeyboardInput {
@@ -414,7 +444,9 @@ impl ApplicationHandler for SurgeContext {
                 if event.physical_key == PhysicalKey::Code(KeyCode::F5) {
                     if event.state == ElementState::Pressed && !event.repeat {
                         log::info!("Reloading module");
-                        self.recreate_swapchain |= self.startup_app.reload();
+                        if self.startup_app.reload() {
+                            self.pending_rebuild.request(RebuildReason::ModuleReload);
+                        }
                     }
                     return;
                 }
@@ -532,7 +564,7 @@ fn run_loop(app: Box<dyn SurgeApp>, engine_config: EngineConfig) -> Result<(), P
         last_update_call_timer: Instant::now(),
         pause_rendering: false,
         was_idle: false,
-        recreate_swapchain: false,
+        pending_rebuild: PendingRebuild::default(),
         crash_shown: false,
         last_window_size: initial_size,
         error: None,

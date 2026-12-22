@@ -90,13 +90,14 @@ impl VulkanContext {
     }
 
     /// Rebuilds the swapchain for a window of `window_size` physical pixels.
+    ///
+    /// Returns whether the new swapchain differs from the old one in format or extent. A
+    /// database is built against both, so it only stays usable when this is `false`.
     pub fn recreate_swapchain(
         &mut self,
         config: &EngineConfig,
         window_size: PhysicalSize<u32>,
-    ) -> Result<(), VulkanError> {
-        log::info!("Recreating swapchain");
-
+    ) -> Result<bool, VulkanError> {
         unsafe {
             self.device
                 .device_wait_idle()
@@ -143,6 +144,8 @@ impl VulkanContext {
         })?;
 
         let old_swapchain_data = std::mem::replace(&mut self.swapchain_data, new_swapchain_data);
+        let changed = old_swapchain_data.format != self.swapchain_data.format
+            || old_swapchain_data.extent != self.swapchain_data.extent;
         unsafe {
             old_swapchain_data
                 .swapchain_loader
@@ -166,6 +169,6 @@ impl VulkanContext {
             self.swapchain_data.extent,
         )?;
 
-        Ok(())
+        Ok(changed)
     }
 }

@@ -79,9 +79,9 @@ pub struct FontDatabase {
     ci: CreateInfo,
 
     /// Where the design resolution lands in the swapchain, as `letterbox` returns it. Computed
-    /// once: the player rebuilds every database with the swapchain, so the extent cannot change
-    /// while this database lives. `draw` sets the viewport and scissor from it and
-    /// `add_text_run` maps clip rectangles with it, so the two cannot disagree.
+    /// once: the player rebuilds every database when the swapchain's extent changes, so the
+    /// extent cannot change while this database lives. `draw` sets the viewport and scissor from
+    /// it and `add_text_run` maps clip rectangles with it, so the two cannot disagree.
     letterbox: (i32, i32, u32, u32),
 
     /// Number of glyph instances queued for the current frame.
