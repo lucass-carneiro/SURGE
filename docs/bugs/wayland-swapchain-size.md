@@ -1,8 +1,8 @@
 # Under Wayland the swapchain keeps the design resolution, so fullscreen is not letterboxed
 
-**Status:** Fixed on 2026-12-20 (§7). Found on 2026-12-14, during Step 6 of
-`docs/design/done/clip-rectangles.md`. The checks of §8 that need a person at the window, or a
-monitor at 100% desktop scale, are still to be done.
+**Status:** Closed on 2026-12-21. Found on 2026-12-14, during Step 6 of
+`docs/design/done/clip-rectangles.md`. Fixed on 2026-12-20 by `30a29ad` (§7). Every check of §8
+passed. §9 lists what was not checked or not explained. None of it keeps this report open.
 
 ---
 
@@ -226,14 +226,17 @@ log.
 - **No run logged a `Vulkan warning` or a `Vulkan error`.**
 - `cargo test --workspace` and `cargo clippy --workspace` pass.
 
-### Still to be done by a person
+### Checks
+
+All passed by 2026-12-21. The first two were made by a person at the window. The other three rest
+on the runs above.
 
 On a Wayland session, without the workaround:
 
-- [ ] At 100% desktop scale, `surge-mod-text` with `windowed = false` on a 1920x1080 monitor is
+- [x] At 100% desktop scale, `surge-mod-text` with `windowed = false` on a 1920x1080 monitor is
       letterboxed: scene 1440x1080, centred, bars of 240 pixels on the left and on the right. The
       pixel table of check B.3 in `docs/design/done/clip-rectangles.md` holds.
-- [ ] `surge-mod-2048` with `windowed = false`: the button reacts to a click on the button as
+- [x] `surge-mod-2048` with `windowed = false`: the button reacts to a click on the button as
       drawn, and not at an offset. This checks the cursor mapping at a scale other than 1.
 - [x] The first frames after start-up are already at the right size. The log shows one swapchain,
       created at the size of the window (runs above).
@@ -242,3 +245,20 @@ On a Wayland session, without the workaround:
 
 And through XWayland, with the workaround of §6, the fullscreen run looks as before the fix. The
 runs above support this. It was not compared by eye.
+
+## 9. Left as it is
+
+The report was closed with these points known. None of them is a reason to keep it open.
+
+- **The 1:1 picture of the first observation.** It was never reproduced, and it is not explained
+  (§4). It belongs to a build from before the fix. With the fix, a 1920x1080 monitor at 100%
+  desktop scale letterboxes correctly (§8, first check).
+- **Fullscreen through XWayland, by eye.** It was not looked at after the fix. The screenshot of
+  the automated run has its drawn content on the same pixels as the Wayland run (§8).
+- **Windowed mode in a window one pixel wider than the design** (§5, the 501x800 window at 160%).
+  It was not looked at after the fix. From the code: the swapchain is now 501x800, `letterbox`
+  gives a scale of 1 and no offset, so the scene is drawn 1:1 from the left edge and the last
+  column of the window shows the clear colour.
+- **Staged release binaries.** None was run after the fix. They link the same player code.
+- **The extra rebuild through XWayland** that the runs of §8 show. It is not caused by this bug or
+  by its fix. It has its own report, which is open: `docs/bugs/xwayland-suboptimal-rebuild.md`.
